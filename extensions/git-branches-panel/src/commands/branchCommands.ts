@@ -71,6 +71,16 @@ import {
   promptForConflictRecoveryAction,
   promptForRecoveryBranchName,
 } from './conflictRecovery';
+import {
+  buildBeforeCheckoutProgressTitle,
+  getPullDisplayName,
+  readCheckoutHookSettings,
+  remoteTrackingRefExists,
+  runAfterCheckoutPrune,
+  runBeforeCheckoutAction,
+  type BeforeCheckoutOutcome,
+  type CheckoutHookSettings,
+} from './checkoutHooks';
 
 const NORMALIZE_NEW_BRANCH_NAMES_SETTING = 'normalizeNewBranchNames';
 const PROTECTED_BRANCH_NAMES_SETTING = 'protectedBranchNames';
@@ -90,6 +100,8 @@ const DISCARD_CHANGES_AND_SWITCH_ACTION = 'Discard local changes and switch';
 const LOCAL_BRANCH_REF_PREFIX = 'refs/heads/';
 
 type BranchSelectionViewId = 'gitBranchesPanel' | 'gitBranchesSCM';
+
+type CheckoutRunOutcome = 'checkedOut' | 'recoveredWithoutCheckout' | 'cancelled' | 'failed';
 
 type RemoteBranchTrackingState = RemoteTrackingState;
 type RemoteBranchDeleteFailureKind =
@@ -282,14 +294,15 @@ async function runCheckoutWithConflictRecovery<T>(
   checkoutOperation: () => Promise<T>,
   onSuccess: (value: T) => Promise<void>,
   failurePrefix: string
-): Promise<void> {
+): Promise<CheckoutRunOutcome> {
   try {
     const result = await checkoutOperation();
     await onSuccess(result);
+    return 'checkedOut';
   } catch (error) {
     if (!looksLikeCheckoutConflictError(error)) {
       commandContext.showCommandError(failurePrefix, error);
-      return;
+      return 'failed';
     }
 
     const action = await promptForConflictRecoveryAction({
@@ -305,7 +318,7 @@ async function runCheckoutWithConflictRecovery<T>(
       });
 
       if (!newBranchName) {
-        return;
+        return 'cancelled';
       }
 
       try {
@@ -314,11 +327,11 @@ async function runCheckoutWithConflictRecovery<T>(
           `Created branch '${newBranchName}' from the current commit and kept the current changes there.`,
           { fetchRemoteState: false }
         );
+        return 'recoveredWithoutCheckout';
       } catch (createError) {
         commandContext.showCommandError(`Failed to create branch '${newBranchName}'`, createError);
+        return 'failed';
       }
-
-      return;
     }
 
     if (action === 'discardAndRetry') {
@@ -326,18 +339,20 @@ async function runCheckoutWithConflictRecovery<T>(
         await discardLocalChanges(repoRoot);
       } catch (discardError) {
         commandContext.showCommandError('Failed to discard local changes', discardError);
-        return;
+        return 'failed';
       }
 
       try {
         const result = await checkoutOperation();
         await onSuccess(result);
+        return 'checkedOut';
       } catch (retryError) {
         commandContext.showCommandError(failurePrefix, retryError);
+        return 'failed';
       }
-
-      return;
     }
+
+    return 'cancelled';
   }
 }
 
@@ -366,6 +381,15 @@ async function handleCheckout(
     vscode.window.showWarningMessage(
       `Remote-tracking ref '${branchName}' is stale. Create a new local branch from it instead of checking it out directly.`
     );
+    return;
+  }
+
+  const hookSettings = readCheckoutHookSettings();
+  if (
+    hookSettings.beforeCheckoutAction !== 'none' ||
+    hookSettings.afterCheckoutPruneMissingUpstreamBranches
+  ) {
+    await handleCheckoutWithHooks(item, commandContext, hookSettings);
     return;
   }
 
@@ -399,6 +423,167 @@ async function handleCheckout(
     },
     `Failed to checkout '${branchName}'`
   );
+}
+
+type HooksCheckoutOutcome =
+  | CheckoutRunOutcome
+  | 'pullFailed'
+  | 'pullCancelled'
+  | 'pullRecoveredWithoutPull'
+  | 'remoteBranchGone';
+
+async function handleCheckoutWithHooks(
+  item: BranchTreeItem,
+  commandContext: CommandContext,
+  hookSettings: CheckoutHookSettings
+): Promise<void> {
+  const branchName = item.branchName as string;
+  const repoRoot = item.repoRoot as string;
+  const isRemoteBranch = item.nodeType === 'remoteBranch';
+  let beforeOutcome: BeforeCheckoutOutcome | undefined;
+  let checkoutResult: Awaited<ReturnType<typeof checkoutRemoteBranch>> | undefined;
+  let afterPruneClauses: string[] = [];
+
+  const progressTitle =
+    hookSettings.beforeCheckoutAction !== 'none'
+      ? await buildBeforeCheckoutProgressTitle(hookSettings.beforeCheckoutAction, repoRoot, item)
+      : `Checking out '${branchName}'…`;
+
+  const outcome = await commandContext.runWithLoadingIndicator(
+    progressTitle,
+    async (): Promise<HooksCheckoutOutcome> => {
+      if (hookSettings.beforeCheckoutAction !== 'none') {
+        beforeOutcome = await runBeforeCheckoutAction(
+          hookSettings.beforeCheckoutAction,
+          repoRoot,
+          item
+        );
+
+        switch (beforeOutcome.kind) {
+          case 'pullFailed':
+            return 'pullFailed';
+          case 'pullCancelled':
+            return 'pullCancelled';
+          case 'pullRecoveredWithoutPull':
+            return 'pullRecoveredWithoutPull';
+          default:
+            break;
+        }
+
+        if (isRemoteBranch && beforeOutcome.kind === 'ok') {
+          let remoteBranchExists = true;
+          try {
+            remoteBranchExists = await remoteTrackingRefExists(repoRoot, branchName);
+          } catch {
+            remoteBranchExists = true;
+          }
+
+          if (!remoteBranchExists) {
+            return 'remoteBranchGone';
+          }
+        }
+      }
+
+      const checkoutOutcome = isRemoteBranch
+        ? await runCheckoutWithConflictRecovery(
+            repoRoot,
+            branchName,
+            commandContext,
+            () => checkoutRemoteBranch(repoRoot, branchName),
+            async (result) => {
+              checkoutResult = result;
+            },
+            `Failed to checkout '${branchName}'`
+          )
+        : await runCheckoutWithConflictRecovery(
+            repoRoot,
+            branchName,
+            commandContext,
+            () => checkoutBranch(repoRoot, branchName),
+            async () => {},
+            `Failed to checkout '${branchName}'`
+          );
+
+      if (checkoutOutcome !== 'checkedOut') {
+        return checkoutOutcome;
+      }
+
+      if (hookSettings.afterCheckoutPruneMissingUpstreamBranches) {
+        afterPruneClauses = await runAfterCheckoutPrune(repoRoot);
+      }
+
+      return 'checkedOut';
+    }
+  );
+
+  switch (outcome) {
+    case 'checkedOut': {
+      const baseMessage =
+        isRemoteBranch && checkoutResult
+          ? buildRemoteBranchCheckoutMessage(checkoutResult)
+          : `Switched to '${branchName}'.`;
+      const clauses = [
+        ...buildBeforeCheckoutOutcomeClauses(beforeOutcome),
+        ...afterPruneClauses,
+      ].filter(Boolean);
+      await commandContext.showSuccessAndRefresh([baseMessage, ...clauses].join(' '), {
+        fetchRemoteState: false,
+      });
+      return;
+    }
+    case 'pullFailed': {
+      const error =
+        beforeOutcome?.kind === 'pullFailed' ? beforeOutcome.error : new Error('Pull failed.');
+      commandContext.showCommandError(
+        `Failed to pull '${getPullDisplayName(item)}' before checkout`,
+        error
+      );
+      commandContext.activationTracker.reset();
+      return;
+    }
+    case 'pullRecoveredWithoutPull': {
+      const newBranchName =
+        beforeOutcome?.kind === 'pullRecoveredWithoutPull' ? beforeOutcome.newBranchName : '';
+      await commandContext.showSuccessAndRefresh(
+        `Created branch '${newBranchName}' from the current commit and kept the current changes there. Checkout of '${branchName}' was cancelled.`,
+        { fetchRemoteState: false }
+      );
+      return;
+    }
+    case 'remoteBranchGone': {
+      vscode.window.showWarningMessage(
+        `Remote branch '${branchName}' no longer exists after fetching.`
+      );
+      await commandContext.refresh({ fetchRemoteState: false });
+      return;
+    }
+    default:
+      commandContext.activationTracker.reset();
+      return;
+  }
+}
+
+function buildBeforeCheckoutOutcomeClauses(
+  outcome: BeforeCheckoutOutcome | undefined
+): string[] {
+  if (!outcome) {
+    return [];
+  }
+
+  switch (outcome.kind) {
+    case 'ok':
+      return outcome.summary ? [outcome.summary] : [];
+    case 'skipped':
+      return [outcome.reason];
+    case 'fetchFailed':
+      return [`Before-checkout fetch failed: ${withTrailingPeriod(outcome.message)}`];
+    default:
+      return [];
+  }
+}
+
+function withTrailingPeriod(message: string): string {
+  return message.endsWith('.') ? message : `${message}.`;
 }
 
 async function handleShowBranchActions(item: BranchTreeItem | undefined): Promise<void> {

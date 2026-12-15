@@ -32,6 +32,7 @@ const {
   dropAllStashes,
   dropStash,
   fetchAllRemotes,
+  fetchBranch,
   fetchRemoteState,
   getChangedFilesForCommit,
   getCommitDetails,
@@ -967,6 +968,21 @@ test('fetchRemote fetches a specific remote and can prune deleted refs', async (
 
   await fetchRemote(repoRoot, 'origin', { prune: true });
   assert.equal(hasRef(repoRoot, 'refs/remotes/origin/feature/stale'), false);
+});
+
+test('fetchBranch fetches a single remote branch ref', async (t) => {
+  const { repoRoot, remoteRoot } = createRemoteBackedRepository(t);
+  const collaboratorRoot = cloneRepository(t, remoteRoot);
+
+  runGit(collaboratorRoot, ['checkout', '-b', 'feature/single-fetch']);
+  commitFile(collaboratorRoot, 'single.txt', 'single\n', 'Add single fetch branch');
+  runGit(collaboratorRoot, ['push', '-u', 'origin', 'feature/single-fetch']);
+
+  assert.equal(hasRef(repoRoot, 'refs/remotes/origin/feature/single-fetch'), false);
+
+  await fetchBranch(repoRoot, 'origin', 'feature/single-fetch');
+
+  assert.equal(hasRef(repoRoot, 'refs/remotes/origin/feature/single-fetch'), true);
 });
 
 test('pushAllTags pushes local tags to the selected remote', async (t) => {
