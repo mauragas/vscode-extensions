@@ -4097,3 +4097,96 @@ test('checkout falls back to the legacy flow for an unknown before-checkout acti
     { message: "Switched to 'feature/demo'.", options: { fetchRemoteState: false } },
   ]);
 });
+
+test('checkout fetches all remotes with pruning and pulls the selected branch before checkout when combined', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] =
+    'fetchAllAndPruneBranchesAndPullSelectedBranch';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [createTrackedLocalBranch('feature/demo')];
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['fetch-all-prune', 'pull:feature/demo', 'checkout:feature/demo']);
+  assert.deepEqual(commandContext.state.loadingTitles, [
+    "Fetching and pruning remotes, then pulling 'feature/demo'…",
+  ]);
+  assert.equal(
+    commandContext.state.successRefreshes[0].message,
+    "Switched to 'feature/demo'. Fetched all remotes and pruned deleted refs. Pulled 'feature/demo'."
+  );
+});
+
+test('checkout aborts after the combined fetch when the pull fails', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] =
+    'fetchAllAndPruneBranchesAndPullSelectedBranch';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [createTrackedLocalBranch('feature/demo')];
+      },
+      async pullBranchChanges() {
+        events.push('pull:feature/demo');
+        throw new Error('diverged');
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['fetch-all-prune', 'pull:feature/demo']);
+  assert.deepEqual(commandContext.state.commandErrors, [
+    { prefix: "Failed to pull 'feature/demo' before checkout", message: 'diverged' },
+  ]);
+  assert.deepEqual(commandContext.state.successRefreshes, []);
+});
+
+test('checkout still pulls after a combined fetch failure and reports both in the success message', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] =
+    'fetchAllAndPruneBranchesAndPullSelectedBranch';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async fetchRemoteState() {
+        events.push('fetch-all-prune');
+        throw new Error('Network unreachable');
+      },
+      async getBranches() {
+        return [createTrackedLocalBranch('feature/demo')];
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['fetch-all-prune', 'pull:feature/demo', 'checkout:feature/demo']);
+  assert.equal(
+    commandContext.state.successRefreshes[0].message,
+    "Switched to 'feature/demo'. Before-checkout fetch failed: Network unreachable. Pulled 'feature/demo'."
+  );
+  assert.deepEqual(commandContext.state.commandErrors, []);
+});

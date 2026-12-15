@@ -228,6 +228,7 @@ test('package manifest exposes the 2.5.0 multi-repo, source-update, search, remo
     'fetchAllBranches',
     'fetchAllAndPruneBranches',
     'pullSelectedBranch',
+    'fetchAllAndPruneBranchesAndPullSelectedBranch',
   ]);
   assert.equal(
     settings['gitBranchesPanel.checkout.afterCheckoutPruneMissingUpstreamBranches'].default,

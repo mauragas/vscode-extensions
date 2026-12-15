@@ -4807,10 +4807,11 @@
             "fetchSelectedBranch",
             "fetchAllBranches",
             "fetchAllAndPruneBranches",
-            "pullSelectedBranch"
+            "pullSelectedBranch",
+            "fetchAllAndPruneBranchesAndPullSelectedBranch"
           ],
           "default": "none",
-          "description": "Action to run before this extension checks out a branch (Checkout Branch command, context/inline menu, or double-click). `fetchSelectedBranch` fetches only the selected branch's upstream, `fetchAllBranches` fetches every remote, `fetchAllAndPruneBranches` fetches every remote and prunes deleted remote refs, and `pullSelectedBranch` pulls the selected branch before switching to it. Fetch failures show a warning and checkout still proceeds (offline-friendly), while pull failures abort the checkout. Built-in VS Code Git checkout (status bar / SCM branches picker), tag checkout, and new-branch creation are unaffected."
+          "description": "Action to run before this extension checks out a branch (Checkout Branch command, context/inline menu, or double-click). `fetchSelectedBranch` fetches only the selected branch's upstream, `fetchAllBranches` fetches every remote, `fetchAllAndPruneBranches` fetches every remote and prunes deleted remote refs, `pullSelectedBranch` pulls the selected branch before switching to it, and `fetchAllAndPruneBranchesAndPullSelectedBranch` fetches every remote with pruning and then pulls the selected branch before switching to it. Fetch failures show a warning and checkout still proceeds (offline-friendly), while pull failures abort the checkout. Built-in VS Code Git checkout (status bar / SCM branches picker), tag checkout, and new-branch creation are unaffected."
         },
         "gitBranchesPanel.checkout.afterCheckoutPruneMissingUpstreamBranches": {
           "type": "boolean",

@@ -39,6 +39,7 @@ const BEFORE_CHECKOUT_ACTIONS = [
   'fetchAllBranches',
   'fetchAllAndPruneBranches',
   'pullSelectedBranch',
+  'fetchAllAndPruneBranchesAndPullSelectedBranch',
 ] as const;
 
 export type BeforeCheckoutAction = (typeof BEFORE_CHECKOUT_ACTIONS)[number];
@@ -128,6 +129,8 @@ export async function buildBeforeCheckoutProgressTitle(
       return 'Fetching and pruning remotes…';
     case 'pullSelectedBranch':
       return `Pulling '${getPullDisplayName(item)}'…`;
+    case 'fetchAllAndPruneBranchesAndPullSelectedBranch':
+      return `Fetching and pruning remotes, then pulling '${getPullDisplayName(item)}'…`;
     default:
       return `Checking out '${getCheckoutDisplayName(item)}'…`;
   }
@@ -168,32 +171,61 @@ export async function runBeforeCheckoutAction(
         return { kind: 'fetchFailed', message: getErrorMessage(error) };
       }
     }
-    case 'pullSelectedBranch': {
-      const resolution = await resolvePullTarget(repoRoot, item);
-      if (resolution.kind === 'skip') {
-        return { kind: 'skipped', reason: resolution.reason };
+    case 'pullSelectedBranch':
+      return runPullSelectedBranchAction(repoRoot, item);
+    case 'fetchAllAndPruneBranchesAndPullSelectedBranch': {
+      let fetchClause: string;
+      try {
+        await fetchRemoteState(repoRoot);
+        fetchClause = 'Fetched all remotes and pruned deleted refs.';
+      } catch (error) {
+        fetchClause = `Before-checkout fetch failed: ${withTrailingPeriod(getErrorMessage(error))}`;
       }
 
-      const pullResult = await pullBranchBeforeCheckout(repoRoot, resolution.localBranchName);
-      switch (pullResult.kind) {
-        case 'pulled':
-          return {
-            kind: 'ok',
-            summary: pullResult.result.didPull
-              ? `Pulled '${resolution.localBranchName}'.`
-              : `'${resolution.localBranchName}' is already up to date.`,
-          };
-        case 'recoveredWithoutPull':
-          return { kind: 'pullRecoveredWithoutPull', newBranchName: pullResult.newBranchName };
-        case 'cancelled':
-          return { kind: 'pullCancelled' };
-        case 'failed':
-          return { kind: 'pullFailed', error: pullResult.error };
+      const pullOutcome = await runPullSelectedBranchAction(repoRoot, item);
+      switch (pullOutcome.kind) {
+        case 'ok':
+          return { kind: 'ok', summary: `${fetchClause} ${pullOutcome.summary}` };
+        case 'skipped':
+          return { kind: 'skipped', reason: `${fetchClause} ${pullOutcome.reason}` };
+        default:
+          return pullOutcome;
       }
     }
     default:
       return { kind: 'ok', summary: '' };
   }
+}
+
+async function runPullSelectedBranchAction(
+  repoRoot: string,
+  item: CheckoutHookTargetItem
+): Promise<BeforeCheckoutOutcome> {
+  const resolution = await resolvePullTarget(repoRoot, item);
+  if (resolution.kind === 'skip') {
+    return { kind: 'skipped', reason: resolution.reason };
+  }
+
+  const pullResult = await pullBranchBeforeCheckout(repoRoot, resolution.localBranchName);
+  switch (pullResult.kind) {
+    case 'pulled':
+      return {
+        kind: 'ok',
+        summary: pullResult.result.didPull
+          ? `Pulled '${resolution.localBranchName}'.`
+          : `'${resolution.localBranchName}' is already up to date.`,
+      };
+    case 'recoveredWithoutPull':
+      return { kind: 'pullRecoveredWithoutPull', newBranchName: pullResult.newBranchName };
+    case 'cancelled':
+      return { kind: 'pullCancelled' };
+    case 'failed':
+      return { kind: 'pullFailed', error: pullResult.error };
+  }
+}
+
+function withTrailingPeriod(message: string): string {
+  return message.endsWith('.') ? message : `${message}.`;
 }
 
 export async function remoteTrackingRefExists(
