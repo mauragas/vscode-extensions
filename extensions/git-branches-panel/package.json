@@ -4964,6 +4964,6 @@
     "lint": "npm --prefix ../.. run lint:git-branches-panel",
     "test": "npm --prefix ../.. run test:git-branches-panel",
     "test:coverage": "npm --prefix ../.. run test:coverage:git-branches-panel",
-    "package": "npx -y -p node@22 -p @vscode/vsce@4.0.0 vsce package"
+    "package": "npx -y --ignore-engines -p node@22 -p @vscode/vsce@4.0.0 vsce package"
   }
 }
