@@ -64,8 +64,8 @@ function getKeybindings(commandId) {
   );
 }
 
-test('package manifest exposes the 2.4.6 multi-repo, source-update, search, remote-host, history, remote-management, worktree, tag, and advanced-branch contributions', () => {
-  assert.equal(packageJson.version, '2.4.6');
+test('package manifest exposes the 2.5.0 multi-repo, source-update, search, remote-host, history, remote-management, worktree, tag, and advanced-branch contributions', () => {
+  assert.equal(packageJson.version, '2.5.0');
 
   const expectedCommands = [
     ['gitBranchesPanel.selectRepository', 'Select Active Repository'],
@@ -221,6 +221,18 @@ test('package manifest exposes the 2.4.6 multi-repo, source-update, search, remo
   ]);
   assert.equal(settings['gitBranchesPanel.advanced.allowNonCurrentBranchRebase'].default, true);
   assert.equal(settings['gitBranchesPanel.advanced.rebaseAutostash'].default, true);
+  assert.equal(settings['gitBranchesPanel.checkout.beforeCheckoutAction'].default, 'none');
+  assert.deepEqual(settings['gitBranchesPanel.checkout.beforeCheckoutAction'].enum, [
+    'none',
+    'fetchSelectedBranch',
+    'fetchAllBranches',
+    'fetchAllAndPruneBranches',
+    'pullSelectedBranch',
+  ]);
+  assert.equal(
+    settings['gitBranchesPanel.checkout.afterCheckoutPruneMissingUpstreamBranches'].default,
+    false
+  );
   assert.deepEqual(
     settings['gitBranchesPanel.toolbar.singleRepository.quickActions'].items.enum,
     [

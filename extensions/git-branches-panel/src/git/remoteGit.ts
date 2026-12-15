@@ -138,6 +138,25 @@ export async function fetchRemote(
   invalidateRemoteTagCache(repoRoot);
 }
 
+export async function fetchBranch(
+  repoRoot: string,
+  remoteName: string,
+  branchName: string
+): Promise<void> {
+  await ensureRemoteExists(repoRoot, remoteName);
+  await fetchWithBuiltInGit(
+    repoRoot,
+    {
+      remote: remoteName,
+      ref: branchName,
+    },
+    async () => {
+      await runGitWithAuth(repoRoot, ['fetch', remoteName, branchName]);
+    }
+  );
+  invalidateRemoteTagCache(repoRoot);
+}
+
 export async function getRemoteBranches(repoRoot: string) {
   const [branches, remotes] = await Promise.all([
     listRefs(repoRoot, 'refs/remotes', 'remote'),

@@ -6,6 +6,9 @@ function loadFresh(modulePath, mocks) {
   const originalLoad = Module._load;
   const resolvedModulePath = require.resolve(modulePath);
   delete require.cache[resolvedModulePath];
+  // repositoryCommands delegates missing-upstream pruning to checkoutHooks;
+  // reload it too so each test binds its own vscode/git mocks.
+  delete require.cache[require.resolve('../out/commands/checkoutHooks.js')];
 
   Module._load = function mockLoad(request, parent, isMain) {
     if (Object.prototype.hasOwnProperty.call(mocks, request)) {

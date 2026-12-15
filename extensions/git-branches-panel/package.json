@@ -2,7 +2,7 @@
   "name": "git-branches-panel",
   "displayName": "Git Branches Panel",
   "description": "Tree view for branches, tags, stashes, worktrees, hooks, and remotes across one or multiple Git repositories with grouping, search, filtering, compare/history workflows, remote host integration, worktree maintenance, sync state, and quick actions.",
-  "version": "2.4.6",
+  "version": "2.5.0",
   "publisher": "karolis-mauragas",
   "license": "MIT",
   "repository": {
@@ -4799,6 +4799,23 @@
           "type": "boolean",
           "default": true,
           "description": "Prefer Git's --autostash behavior when rebasing the current branch and the working tree is dirty."
+        },
+        "gitBranchesPanel.checkout.beforeCheckoutAction": {
+          "type": "string",
+          "enum": [
+            "none",
+            "fetchSelectedBranch",
+            "fetchAllBranches",
+            "fetchAllAndPruneBranches",
+            "pullSelectedBranch"
+          ],
+          "default": "none",
+          "description": "Action to run before this extension checks out a branch (Checkout Branch command, context/inline menu, or double-click). `fetchSelectedBranch` fetches only the selected branch's upstream, `fetchAllBranches` fetches every remote, `fetchAllAndPruneBranches` fetches every remote and prunes deleted remote refs, and `pullSelectedBranch` pulls the selected branch before switching to it. Fetch failures show a warning and checkout still proceeds (offline-friendly), while pull failures abort the checkout. Built-in VS Code Git checkout (status bar / SCM branches picker), tag checkout, and new-branch creation are unaffected."
+        },
+        "gitBranchesPanel.checkout.afterCheckoutPruneMissingUpstreamBranches": {
+          "type": "boolean",
+          "default": false,
+          "description": "After this extension successfully checks out a branch, prompt to prune local branches whose tracked upstream no longer exists. Protected branches (`gitBranchesPanel.protectedBranchNames`) and the current branch are always skipped, and declining the prompt keeps the checkout."
         },
         "gitBranchesPanel.showCurrentBranchInfo": {
           "type": "boolean",

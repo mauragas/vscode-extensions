@@ -6,6 +6,9 @@ function loadFresh(modulePath, mocks) {
   const originalLoad = Module._load;
   const resolvedModulePath = require.resolve(modulePath);
   delete require.cache[resolvedModulePath];
+  // branchCommands delegates checkout hooks to checkoutHooks;
+  // reload it too so each test binds its own vscode/git mocks.
+  delete require.cache[require.resolve('../out/commands/checkoutHooks.js')];
 
   Module._load = function mockLoad(request, parent, isMain) {
     if (Object.prototype.hasOwnProperty.call(mocks, request)) {
@@ -3367,5 +3370,730 @@ test('cherryPickIntoCurrent confirms, cherry-picks, and refreshes once', async (
       message: "Cherry-picked 'feature/demo' into 'main'.",
       options: { fetchRemoteState: false },
     },
+  ]);
+});
+
+function parseMockRemoteBranchReference(remoteBranchName) {
+  const [remoteName, ...branchSegments] = String(remoteBranchName).split('/');
+  const branchName = branchSegments.join('/').trim();
+
+  if (!remoteName || !branchName || branchName === 'HEAD') {
+    return null;
+  }
+
+  return { remoteName, branchName, fullName: remoteBranchName };
+}
+
+function createTrackedLocalBranch(name, extra = {}) {
+  return {
+    name,
+    isCurrent: false,
+    scope: 'local',
+    upstreamName: `origin/${name}`,
+    upstreamMissing: false,
+    ...extra,
+  };
+}
+
+function createCheckoutHookGitMock(events, overrides = {}) {
+  return {
+    async checkoutBranch(repoRoot, branchName) {
+      events.push(`checkout:${branchName}`);
+    },
+    async checkoutRemoteBranch(repoRoot, branchName) {
+      events.push(`checkout-remote:${branchName}`);
+      return {
+        localBranchName: branchName.split('/').slice(1).join('/'),
+        remoteBranchName: branchName,
+        createdLocalBranch: true,
+      };
+    },
+    async createBranch(repoRoot, branchName) {
+      events.push(`create:${branchName}`);
+    },
+    async createBranchFromRef() {},
+    async deleteBranch(repoRoot, branchName, force) {
+      events.push(`delete:${branchName}:${force}`);
+    },
+    async deleteRemoteBranch() {},
+    async fetchAllRemotes() {
+      events.push('fetch-all');
+    },
+    async fetchBranch(repoRoot, remoteName, branchName) {
+      events.push(`fetch:${remoteName}/${branchName}`);
+    },
+    async fetchRemoteState() {
+      events.push('fetch-all-prune');
+    },
+    async getBranches() {
+      return [];
+    },
+    async getRemoteBranches() {
+      return [];
+    },
+    async getRemotes() {
+      return ['origin'];
+    },
+    async getDiffFilesBetweenRefs() {
+      return [];
+    },
+    async mergeBranchIntoCurrent() {},
+    parseRemoteBranchReference(remoteBranchName) {
+      return parseMockRemoteBranchReference(remoteBranchName);
+    },
+    async pullBranchChanges(repoRoot, branchName) {
+      events.push(`pull:${branchName}`);
+      return {
+        branchName,
+        upstreamName: `origin/${branchName}`,
+        didPull: true,
+        didPush: false,
+        publishedUpstream: false,
+      };
+    },
+    async pushBranch() {
+      return {
+        branchName: 'main',
+        upstreamName: 'origin/main',
+        didPull: false,
+        didPush: false,
+        publishedUpstream: false,
+      };
+    },
+    async renameBranch() {},
+    async resolveBranchSyncTarget(repoRoot, branchName) {
+      return {
+        remoteName: 'origin',
+        remoteBranchName: branchName,
+        upstreamName: `origin/${branchName}`,
+        hasConfiguredUpstream: true,
+      };
+    },
+    async syncBranch() {
+      return {
+        branchName: 'main',
+        upstreamName: 'origin/main',
+        didPull: false,
+        didPush: false,
+        publishedUpstream: false,
+      };
+    },
+    ...overrides,
+  };
+}
+
+function createLocalCheckoutItem(branchName, branchInfo) {
+  return {
+    nodeType: 'branch',
+    branchName,
+    repoRoot: '/repo',
+    ...(branchInfo ? { branchInfo } : {}),
+  };
+}
+
+test('checkout with hooks disabled by default keeps the legacy flow', async () => {
+  const vscodeState = createVscodeState();
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['checkout:feature/demo']);
+  assert.deepEqual(commandContext.state.loadingTitles, []);
+  assert.deepEqual(commandContext.state.successRefreshes, [
+    { message: "Switched to 'feature/demo'.", options: { fetchRemoteState: false } },
+  ]);
+  assert.deepEqual(commandContext.state.commandErrors, []);
+});
+
+test('checkout fetches the selected branch upstream before checkout when configured', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'fetchSelectedBranch';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [createTrackedLocalBranch('feature/demo')];
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['fetch:origin/feature/demo', 'checkout:feature/demo']);
+  assert.deepEqual(commandContext.state.loadingTitles, [
+    "Fetching 'origin/feature/demo' before checkout…",
+  ]);
+  assert.deepEqual(commandContext.state.successRefreshes, [
+    {
+      message: "Switched to 'feature/demo'. Fetched 'origin/feature/demo'.",
+      options: { fetchRemoteState: false },
+    },
+  ]);
+});
+
+test('checkout skips fetching a publishable branch without an upstream and still checks out', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'fetchSelectedBranch';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [{ name: 'feature/offline', isCurrent: false, scope: 'local' }];
+      },
+      async resolveBranchSyncTarget(repoRoot, branchName) {
+        return {
+          remoteName: 'origin',
+          remoteBranchName: branchName,
+          upstreamName: `origin/${branchName}`,
+          hasConfiguredUpstream: false,
+        };
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/offline', {
+      name: 'feature/offline',
+      isCurrent: false,
+      scope: 'local',
+    })
+  );
+
+  assert.deepEqual(events, ['checkout:feature/offline']);
+  assert.match(
+    commandContext.state.successRefreshes[0].message,
+    /Skipped fetching 'feature\/offline' because it has no upstream configured\./
+  );
+});
+
+test('checkout fetches all remotes or all remotes with pruning before checkout when configured', async () => {
+  const fetchAllState = createVscodeState();
+  fetchAllState.configurationValues['checkout.beforeCheckoutAction'] = 'fetchAllBranches';
+  const fetchAllEvents = [];
+  const fetchAllModule = createBranchCommandsModule({
+    vscodeState: fetchAllState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(fetchAllEvents),
+  });
+
+  await fetchAllState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo')
+  );
+
+  assert.deepEqual(fetchAllEvents, ['fetch-all', 'checkout:feature/demo']);
+  assert.deepEqual(fetchAllModule.commandContext.state.loadingTitles, ['Fetching all remotes…']);
+  assert.equal(
+    fetchAllModule.commandContext.state.successRefreshes[0].message,
+    "Switched to 'feature/demo'. Fetched all remotes."
+  );
+
+  const pruneState = createVscodeState();
+  pruneState.configurationValues['checkout.beforeCheckoutAction'] = 'fetchAllAndPruneBranches';
+  const pruneEvents = [];
+  const pruneModule = createBranchCommandsModule({
+    vscodeState: pruneState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(pruneEvents),
+  });
+
+  await pruneState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo')
+  );
+
+  assert.deepEqual(pruneEvents, ['fetch-all-prune', 'checkout:feature/demo']);
+  assert.deepEqual(pruneModule.commandContext.state.loadingTitles, [
+    'Fetching and pruning remotes…',
+  ]);
+  assert.equal(
+    pruneModule.commandContext.state.successRefreshes[0].message,
+    "Switched to 'feature/demo'. Fetched all remotes and pruned deleted refs."
+  );
+});
+
+test('checkout warns and continues when the before-checkout fetch fails', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'fetchSelectedBranch';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async fetchBranch() {
+        throw new Error('Network unreachable');
+      },
+      async getBranches() {
+        return [createTrackedLocalBranch('feature/demo')];
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['checkout:feature/demo']);
+  assert.match(
+    commandContext.state.successRefreshes[0].message,
+    /Before-checkout fetch failed: Network unreachable\./
+  );
+  assert.deepEqual(commandContext.state.commandErrors, []);
+});
+
+test('checkout pulls the selected branch before checkout when configured', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'pullSelectedBranch';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [createTrackedLocalBranch('feature/demo')];
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['pull:feature/demo', 'checkout:feature/demo']);
+  assert.deepEqual(commandContext.state.loadingTitles, ["Pulling 'feature/demo'…"]);
+  assert.equal(
+    commandContext.state.successRefreshes[0].message,
+    "Switched to 'feature/demo'. Pulled 'feature/demo'."
+  );
+});
+
+test('checkout aborts when the before-checkout pull fails', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'pullSelectedBranch';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [createTrackedLocalBranch('feature/demo')];
+      },
+      async pullBranchChanges() {
+        events.push('pull:feature/demo');
+        throw new Error('diverged');
+      },
+    }),
+  });
+  let trackerResets = 0;
+  commandContext.context.activationTracker.reset = () => {
+    trackerResets += 1;
+  };
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['pull:feature/demo']);
+  assert.deepEqual(commandContext.state.commandErrors, [
+    { prefix: "Failed to pull 'feature/demo' before checkout", message: 'diverged' },
+  ]);
+  assert.deepEqual(commandContext.state.successRefreshes, []);
+  assert.equal(trackerResets, 1);
+});
+
+test('checkout aborts when pull conflict recovery keeps changes on a new branch', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'pullSelectedBranch';
+  vscodeState.warningResponses.push('Create a new branch');
+  vscodeState.inputBoxResponse = 'feature/recovery';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [createTrackedLocalBranch('feature/demo')];
+      },
+      async pullBranchChanges() {
+        events.push('pull:feature/demo');
+        throw new Error(
+          'error: Your local changes to the following files would be overwritten by pull:'
+        );
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['pull:feature/demo', 'create:feature/recovery']);
+  assert.deepEqual(commandContext.state.successRefreshes, [
+    {
+      message:
+        "Created branch 'feature/recovery' from the current commit and kept the current changes there. Checkout of 'feature/demo' was cancelled.",
+      options: { fetchRemoteState: false },
+    },
+  ]);
+  assert.deepEqual(commandContext.state.commandErrors, []);
+});
+
+test('checkout discards changes and retries the pull once before checkout', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'pullSelectedBranch';
+  vscodeState.warningResponses.push('Discard local changes and retry');
+  const events = [];
+  const discardCalls = [];
+  let pullAttempts = 0;
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [createTrackedLocalBranch('feature/demo')];
+      },
+      async pullBranchChanges(repoRoot, branchName) {
+        events.push(`pull:${branchName}`);
+        pullAttempts += 1;
+        if (pullAttempts === 1) {
+          throw new Error(
+            'error: Your local changes to the following files would be overwritten by pull:'
+          );
+        }
+
+        return {
+          branchName,
+          upstreamName: `origin/${branchName}`,
+          didPull: true,
+          didPush: false,
+          publishedUpstream: false,
+        };
+      },
+    }),
+    gitSharedMock: {
+      async runGit(repoRoot, args) {
+        discardCalls.push({ repoRoot, args });
+        return { stdout: '', stderr: '' };
+      },
+    },
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['pull:feature/demo', 'pull:feature/demo', 'checkout:feature/demo']);
+  assert.deepEqual(discardCalls, [
+    { repoRoot: '/repo', args: ['reset', '--hard', 'HEAD'] },
+    { repoRoot: '/repo', args: ['clean', '-fd'] },
+  ]);
+  assert.equal(
+    commandContext.state.successRefreshes[0].message,
+    "Switched to 'feature/demo'. Pulled 'feature/demo'."
+  );
+});
+
+test('checkout aborts silently when pull conflict recovery is cancelled', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'pullSelectedBranch';
+  vscodeState.warningResponses.push('Cancel');
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [createTrackedLocalBranch('feature/demo')];
+      },
+      async pullBranchChanges() {
+        events.push('pull:feature/demo');
+        throw new Error(
+          'error: Your local changes to the following files would be overwritten by pull:'
+        );
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['pull:feature/demo']);
+  assert.deepEqual(commandContext.state.successRefreshes, []);
+  assert.deepEqual(commandContext.state.commandErrors, []);
+});
+
+test('checkout aborts a remote branch whose tracking ref was pruned by the before-checkout fetch', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'fetchAllAndPruneBranches';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout']({
+    nodeType: 'remoteBranch',
+    branchName: 'origin/feature/gone',
+    repoRoot: '/repo',
+  });
+
+  assert.deepEqual(events, ['fetch-all-prune']);
+  assert.match(
+    vscodeState.warningMessages[0].message,
+    /Remote branch 'origin\/feature\/gone' no longer exists after fetching\./
+  );
+  assert.deepEqual(commandContext.state.refreshCalls, [{ fetchRemoteState: false }]);
+  assert.deepEqual(commandContext.state.successRefreshes, []);
+});
+
+test('checkout fetches a remote branch before checkout when fetch-selected is configured', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'fetchSelectedBranch';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getRemoteBranches() {
+        return [{ name: 'origin/feature/demo', isCurrent: false, scope: 'remote' }];
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout']({
+    nodeType: 'remoteBranch',
+    branchName: 'origin/feature/demo',
+    repoRoot: '/repo',
+  });
+
+  assert.deepEqual(events, ['fetch:origin/feature/demo', 'checkout-remote:origin/feature/demo']);
+  assert.match(
+    commandContext.state.successRefreshes[0].message,
+    /Fetched 'origin\/feature\/demo'\./
+  );
+});
+
+test('checkout skips pulling a remote branch without an existing local branch', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'pullSelectedBranch';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout']({
+    nodeType: 'remoteBranch',
+    branchName: 'origin/feature/new',
+    repoRoot: '/repo',
+  });
+
+  assert.deepEqual(events, ['checkout-remote:origin/feature/new']);
+  assert.match(
+    commandContext.state.successRefreshes[0].message,
+    /Skipped pulling 'origin\/feature\/new' because local branch 'feature\/new' does not exist yet\./
+  );
+});
+
+test('checkout runs the before-checkout fetch only once across conflict-recovery retries', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'fetchAllBranches';
+  vscodeState.warningResponses.push('Discard local changes and switch');
+  const events = [];
+  let checkoutAttempts = 0;
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async checkoutBranch(repoRoot, branchName) {
+        events.push(`checkout:${branchName}`);
+        checkoutAttempts += 1;
+        if (checkoutAttempts === 1) {
+          throw new Error(
+            'error: Your local changes to the following files would be overwritten by checkout:'
+          );
+        }
+      },
+    }),
+    gitSharedMock: {
+      async runGit() {
+        return { stdout: '', stderr: '' };
+      },
+    },
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo')
+  );
+
+  assert.deepEqual(events, ['fetch-all', 'checkout:feature/demo', 'checkout:feature/demo']);
+  assert.equal(
+    commandContext.state.successRefreshes[0].message,
+    "Switched to 'feature/demo'. Fetched all remotes."
+  );
+});
+
+test('checkout skips the after-checkout prune prompt when no missing-upstream branches remain', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.afterCheckoutPruneMissingUpstreamBranches'] = true;
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [createTrackedLocalBranch('feature/demo', { isCurrent: true })];
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['checkout:feature/demo']);
+  assert.deepEqual(vscodeState.warningMessages, []);
+  assert.deepEqual(commandContext.state.successRefreshes, [
+    { message: "Switched to 'feature/demo'.", options: { fetchRemoteState: false } },
+  ]);
+});
+
+test('checkout prunes missing-upstream branches after checkout but skips protected and current branches', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.afterCheckoutPruneMissingUpstreamBranches'] = true;
+  vscodeState.warningResponses.push('Prune');
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [
+          createTrackedLocalBranch('feature/demo', {
+            isCurrent: true,
+            upstreamMissing: true,
+          }),
+          createTrackedLocalBranch('feature/stale', { upstreamMissing: true }),
+          createTrackedLocalBranch('main', { upstreamMissing: true }),
+        ];
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['checkout:feature/demo', 'delete:feature/stale:true']);
+  assert.match(vscodeState.warningMessages[0].message, /Prune 1 local branch with missing upstreams\?/);
+  assert.match(vscodeState.warningMessages[0].message, /Targets: feature\/stale/);
+  assert.match(vscodeState.warningMessages[0].message, /Protected branch will be skipped: main/);
+  assert.match(
+    vscodeState.warningMessages[0].message,
+    /Current branch will be skipped: feature\/demo/
+  );
+  assert.equal(
+    commandContext.state.successRefreshes[0].message,
+    "Switched to 'feature/demo'. Pruned 1 local branch with missing upstreams. Skipped protected branch: main. Skipped current branch: feature/demo."
+  );
+});
+
+test('checkout keeps the switch and skips deletions when the after-checkout prune prompt is declined', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.afterCheckoutPruneMissingUpstreamBranches'] = true;
+  vscodeState.warningResponses.push('Cancel');
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [
+          createTrackedLocalBranch('feature/demo', { isCurrent: true }),
+          createTrackedLocalBranch('feature/stale', { upstreamMissing: true }),
+        ];
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo', createTrackedLocalBranch('feature/demo'))
+  );
+
+  assert.deepEqual(events, ['checkout:feature/demo']);
+  assert.equal(
+    commandContext.state.successRefreshes[0].message,
+    "Switched to 'feature/demo'. Cancelled pruning local branches with missing upstreams."
+  );
+});
+
+test('double-click activation runs the configured before-checkout fetch', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'fetchAllBranches';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events),
+  });
+  commandContext.context.activationTracker.shouldCheckout = () => true;
+
+  await vscodeState.registeredCommands['gitBranchesPanel.activateBranchItem'](
+    createLocalCheckoutItem('feature/demo')
+  );
+
+  assert.deepEqual(events, ['fetch-all', 'checkout:feature/demo']);
+});
+
+test('checkout falls back to the legacy flow for an unknown before-checkout action value', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'bogusAction';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/demo')
+  );
+
+  assert.deepEqual(events, ['checkout:feature/demo']);
+  assert.deepEqual(commandContext.state.loadingTitles, []);
+  assert.deepEqual(commandContext.state.successRefreshes, [
+    { message: "Switched to 'feature/demo'.", options: { fetchRemoteState: false } },
   ]);
 });
