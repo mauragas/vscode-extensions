@@ -8,3 +8,4 @@ extensions/*/coverage/
 .nyc_output/
 extensions/*/.nyc_output/
 *.vsix
+.kilo/plans/*

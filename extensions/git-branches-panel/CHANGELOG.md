@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.5.0] - 2026-12-15
+
+- Added opt-in checkout hooks under `gitBranchesPanel.checkout.*`: choose one before-checkout action (`fetchSelectedBranch`, `fetchAllBranches`, `fetchAllAndPruneBranches`, `pullSelectedBranch`, or `fetchAllAndPruneBranchesAndPullSelectedBranch` to fetch all remotes with pruning and then pull the selected branch; default `none`) and optionally prune local branches with missing upstreams after a successful checkout (default off), with a confirmation prompt before anything is deleted and protected/current branches always skipped.
+- Before-checkout fetch failures warn and checkout still proceeds (offline-friendly), while pull failures abort the checkout; hooks run for this extension's branch checkout (command, context/inline menu, and double-click) and do not affect built-in VS Code Git checkout, tag checkout, or new-branch creation.
+
 ## [2.4.6] - 2026-10-04
 
 - Fixed authenticated **Push All Tags** so it no longer falls back to a blind `git` child-process path that bypasses VS Code's Git credentials/askpass environment.

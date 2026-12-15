@@ -100,7 +100,7 @@ export interface RefComparisonChange {
   originalPath?: string;
 }
 
-interface BranchSyncTarget {
+export interface BranchSyncTarget {
   remoteName: string;
   remoteBranchName: string;
   upstreamName: string;
@@ -747,7 +747,7 @@ async function resolveBranchRemoteState(
   };
 }
 
-async function resolveBranchSyncTarget(
+export async function resolveBranchSyncTarget(
   repoRoot: string,
   branchName: string
 ): Promise<BranchSyncTarget> {

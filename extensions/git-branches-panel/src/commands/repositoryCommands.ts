@@ -2,35 +2,20 @@ import * as vscode from 'vscode';
 
 import {
   cleanRepository,
-  deleteBranch,
   fetchAllRemotes,
   fetchRemoteState,
   getBranches,
 } from '../git';
-import {
-  DEFAULT_PROTECTED_BRANCH_NAMES,
-  isBranchProtectedFromDeletion,
-  normalizeConfiguredBranchNames,
-} from '../branchRules';
-import type { BranchInfo } from '../branchModel';
 import { BranchTreeItem } from '../treeProvider';
+import {
+  buildMissingUpstreamPrunePlan,
+  pruneMissingUpstreamBranchesForRepository,
+  type MissingUpstreamPrunePlan,
+  type MissingUpstreamPruneResult,
+} from './checkoutHooks';
 import type { CommandContext } from './shared';
 
 const EXTENSION_SETTINGS_QUERY = '@ext:karolis-mauragas.git-branches-panel';
-
-interface MissingUpstreamPrunePlan {
-  deletableBranchNames: string[];
-  skippedCurrentBranchNames: string[];
-  skippedProtectedBranchNames: string[];
-}
-
-interface MissingUpstreamPruneResult {
-  deletedBranchNames: string[];
-  failedBranches: Array<{
-    label: string;
-    reason: string;
-  }>;
-}
 
 interface RepositoryPrunePlan {
   repoRoot: string;
@@ -478,64 +463,6 @@ function getVisibleRepositoryTargets(
   return repositoryDescriptors.filter((repository) => visibleRepoRootSet.has(repository.repoRoot));
 }
 
-function buildMissingUpstreamPrunePlan(
-  branches: readonly BranchInfo[]
-): MissingUpstreamPrunePlan {
-  const protectedBranchNames = getProtectedBranchNames();
-  const deletableBranchNames: string[] = [];
-  const skippedCurrentBranchNames: string[] = [];
-  const skippedProtectedBranchNames: string[] = [];
-
-  for (const branch of branches) {
-    if ((branch.scope ?? 'local') !== 'local' || !branch.upstreamMissing) {
-      continue;
-    }
-
-    if (isBranchProtectedFromDeletion(branch, protectedBranchNames)) {
-      skippedProtectedBranchNames.push(branch.name);
-      continue;
-    }
-
-    if (branch.isCurrent) {
-      skippedCurrentBranchNames.push(branch.name);
-      continue;
-    }
-
-    deletableBranchNames.push(branch.name);
-  }
-
-  return {
-    deletableBranchNames,
-    skippedCurrentBranchNames,
-    skippedProtectedBranchNames,
-  };
-}
-
-async function pruneMissingUpstreamBranchesForRepository(
-  repoRoot: string,
-  branchNames: readonly string[]
-): Promise<MissingUpstreamPruneResult> {
-  const deletedBranchNames: string[] = [];
-  const failedBranches: MissingUpstreamPruneResult['failedBranches'] = [];
-
-  for (const branchName of branchNames) {
-    try {
-      await deleteBranch(repoRoot, branchName, true);
-      deletedBranchNames.push(branchName);
-    } catch (error) {
-      failedBranches.push({
-        label: branchName,
-        reason: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  return {
-    deletedBranchNames,
-    failedBranches,
-  };
-}
-
 function buildSingleRepositoryConfirmationMessage(
   prunePlan: MissingUpstreamPrunePlan
 ): string {
@@ -736,14 +663,6 @@ function buildAllRepositoriesResultMessage(
   }
 
   return parts.join(' ');
-}
-
-function getProtectedBranchNames(): string[] {
-  return normalizeConfiguredBranchNames(
-    vscode.workspace
-      .getConfiguration('gitBranchesPanel')
-      .get<string[]>('protectedBranchNames', [...DEFAULT_PROTECTED_BRANCH_NAMES])
-  );
 }
 
 function buildNamePreview(names: readonly string[]): string {
