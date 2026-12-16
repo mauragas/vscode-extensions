@@ -4,6 +4,7 @@
   "description": "Tree view for branches, tags, stashes, worktrees, hooks, and remotes across one or multiple Git repositories with grouping, search, filtering, compare/history workflows, remote host integration, worktree maintenance, sync state, and quick actions.",
   "version": "2.5.0",
   "publisher": "karolis-mauragas",
+  "author": "Karolis Mauragas",
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -7,7 +7,7 @@
 - **Extension kind:** `ui`
 - **Shows up in Extensions:** `Local / Installed`
 - **Installed by:** a packaged `.vsix` installed on the local host (see Installation below)
-- **Used by:** the local Command Palette for worktree-based dev-container opens, the workspace-side `karolis-mauragas.workspace-control` extension, the `workspace-android` custom task flow, and Copilot tools that need host Android operations
+- **Used by:** the local Command Palette for worktree-based dev-container opens, the workspace-side `karolis-mauragas.workspace-control` extension, the `workspace-android` custom task flow, and language-model tools that need host Android operations
 
 This extension exists because some workflows must happen before or outside the dev container. It operates on the primary (first) workspace folder; multi-root workspaces are not supported for the worktree picker or the Android build-metadata flows. Host Git worktree creation must happen against the host checkout before VS Code opens the selected folder in a container. Android emulator and host adb operations also need to live outside the container on the Local VS Code host.
 
@@ -17,7 +17,7 @@ This extension exists because some workflows must happen before or outside the d
 flowchart LR
   subgraph Remote["Dev Container / Installed"]
     WorkspaceExtension["karolis-mauragas.workspace-control<br/>workspace extension"]
-    ContainerTask["workspace-android task<br/>and Copilot tools"]
+    ContainerTask["workspace-android task<br/>and language-model tools"]
     ContainerAdb["Container adb client"]
   end
 
@@ -78,7 +78,7 @@ The picker refuses to run from an already-open remote dev-container workspace be
 
 ```mermaid
 sequenceDiagram
-  participant Task as preLaunchTask / Copilot tool
+  participant Task as preLaunchTask / language-model tool
   participant WorkspaceExtension as karolis-mauragas.workspace-control
   participant HostExtension as karolis-mauragas.dev-container-host-control
   participant AndroidHost as Host adb + emulator
@@ -166,7 +166,7 @@ After activation, an **Android Control** view appears in the activity bar with:
 - available emulators,
 - quick click-to-start access for existing AVDs.
 
-### Copilot tools
+### Language-model tools
 
 | Tool name                    | Purpose                                        |
 | ---------------------------- | ---------------------------------------------- |
@@ -219,7 +219,7 @@ If the Android SDK is in a non-standard location, configure it in **user setting
 - **Workspace trust gates workspace-driven work.** Installing the built APK, capturing logs, starting/creating emulators (which spawn host binaries; AVD creation uses `avdmanager create avd --force`), and creating/selecting dev-container worktrees (which can run `devcontainer up` against the checkout's configuration) require a trusted workspace. Read-only device listing, AVD listing, and status refresh remain available in Restricted Mode.
 - **The `adb -a` bind exposes adb to the local network.** To let a dev container reach the host adb server on port 5037, emulator/install flows restart adb with `adb -a start-server`, which binds **all interfaces**, not just loopback or the Docker bridge. Any device on the same LAN can then connect to the host adb server (including shell/install access) for as long as it stays bound. The extension logs this and shows a one-time warning per activation. Set `"devContainerHostControl.adb.exposeToLocalNetwork": false` in user settings to bind localhost only instead — a remote dev container will then need its own tunnel to `localhost:5037` (see the bridge troubleshooting above).
 - **Logcat snapshots are sensitive.** Crash-log capture writes the *full* `adb logcat` output (all apps, plus the device serial) to `.vscode/.runtime-state/android-logcat.txt`, headed by a note to that effect. Logcat routinely contains tokens and personal data — treat the file as sensitive, git-ignore `.vscode/.runtime-state/`, and redact before sharing. The temporary APK copy used for installs lives in a private per-run temp directory (`0600`) and is deleted afterwards.
-- **Copilot tools disclose host inventory to the model.** `get_android_devices` and the emulator tools return device serial numbers/models, AVD names, the SDK path, and the `adb` path to the language model. Only invoke them in sessions whose model provider you trust with that inventory.
+- **Language-model tools disclose host inventory to the model.** `get_android_devices` and the emulator tools return device serial numbers/models, AVD names, the SDK path, and the `adb` path to the language model. Only invoke them in sessions whose model provider you trust with that inventory.
 - All child processes are spawned with argument arrays (never `shell: true`, including the Windows `.bat`/`.cmd` handling), with timeouts and output caps and process-tree cleanup. Output-channel logs include absolute paths, executed command lines, stderr, and device serials — be mindful before pasting them into issues.
 - There is **no telemetry and no network traffic** of its own beyond the adb/emulator/devcontainer tooling it invokes.
 
