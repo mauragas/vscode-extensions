@@ -34,7 +34,7 @@ npm test
 
 Open the repository in VS Code and press `F5` to launch the Extension Development Host. Choose the `git-branches-panel` configuration for that extension, or `Run Workspace Control` / `Run Dev Container Host Control` for the helper extensions. Note the host-control worktree picker requires a checkout with `.devcontainer/devcontainer.json` — this repository root is not one — so open a consuming checkout first when exercising that flow.
 
-`workspace-control` and `dev-container-host-control` are plain-JavaScript single-file extensions by design (no build step); `git-branches-panel` is TypeScript. `npm run lint` runs ESLint for `git-branches-panel` and `node --check` syntax checks for the two helpers.
+`workspace-control` and `dev-container-host-control` are plain-JavaScript single-file extensions by design (no build step); `git-branches-panel` is TypeScript. `npm run lint` runs ESLint for all extensions (TypeScript sources and the plain-JavaScript helpers' `extension.js`/tests, per the root flat config) plus `node --check` syntax checks in the helpers' own scripts.
 
 ### Create a `.vsix` package
 
@@ -50,7 +50,7 @@ This creates a versioned `.vsix` file inside the respective extension folder (`e
 
 ### Publishing to the Visual Studio Marketplace
 
-`workspace-control` and `dev-container-host-control` are published with Trusted Publishing (GitHub Actions OIDC, `vsce publish --oidc`) — global Azure DevOps PATs are retired on January 27, 2027, so no `VSCE_PAT` secret should be used for them. One-time setup: in the publisher management page (<https://marketplace.visualstudio.com/manage> → publisher `karolis-mauragas` → Trusted Publishing → Create), add a policy with repository owner `mauragas`, repository `vscode-extensions`, workflow `publish.yml`, and no environment. Then run the **Publish** workflow manually (Actions → Publish → Run workflow) and choose the extension(s) to publish; it re-runs lint/tests before publishing.
+`workspace-control` and `dev-container-host-control` are set up to publish with Trusted Publishing (GitHub Actions OIDC, `vsce publish --oidc`) — they are not yet published on the Marketplace; global Azure DevOps PATs are retired on January 27, 2027, so no `VSCE_PAT` secret should be used for them. One-time setup: in the publisher management page (<https://marketplace.visualstudio.com/manage> → publisher `karolis-mauragas` → Trusted Publishing → Create), add a policy with repository owner `mauragas`, repository `vscode-extensions`, workflow `publish.yml`, and no environment. Then run the **Publish** workflow manually (Actions → Publish → Run workflow) and choose the extension(s) to publish; it re-runs lint/tests before publishing.
 
 Publish from a commit on `main` (the `homepage`/`repository.directory` links in each `package.json` point at `main` paths), and expect the automated malware scan and dynamic sandbox check to delay public availability until they pass — see the Security and privacy sections in each extension's README for the runtime behavior the scan will observe (child processes for `adb`/`emulator`/`git`/`devcontainer`, local-VSIX companion install with confirmation, localhost endpoint probes).
 

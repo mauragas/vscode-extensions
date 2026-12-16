@@ -11,13 +11,14 @@ name: publish
 #   Environment:      (leave empty)
 #
 # Global Azure DevOps PATs are retired on January 27, 2027; do not add a
-# VSCE_PAT secret for these extensions. Each run exchanges one OIDC token
-# (15-minute credential), so publish each extension in separate runs if the
-# first attempt fails after the exchange.
+# VSCE_PAT secret for these extensions. Each `vsce publish --oidc`
+# invocation exchanges its own short-lived OIDC token, so publishing both
+# extensions in one run is fine; if the second publish fails after the
+# first succeeded, rerun the workflow with that single target.
 #
-# Publish from a commit on main: homepage/repository links in each
-# extension's package.json point at the main branch paths, which only
-# resolve once the extension folder exists there.
+# Publish from a commit on main only (enforced below): homepage/repository
+# links in each extension's package.json point at the main branch paths,
+# which only resolve once the extension folder exists there.
 
 on:
   workflow_dispatch:
@@ -40,10 +41,17 @@ jobs:
       id-token: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Require main branch
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "Publishing is only allowed from main (got $GITHUB_REF)." >&2
+            exit 1
+          fi
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 

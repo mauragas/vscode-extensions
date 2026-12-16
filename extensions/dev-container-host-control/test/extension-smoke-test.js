@@ -3,11 +3,16 @@ const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { describe, test } = require('node:test');
 const vscode = require('vscode');
 
 const extension = require('../extension.js');
 const extensionPackage = require('../package.json');
 
+// Sequential: cases monkey-patch child_process and mutate shared mock state.
+describe('dev-container-host-control smoke', { concurrency: false }, () => {
+
+test('synchronous helpers, validators and activation registration', () => {
 assert.equal(typeof extension.activate, 'function');
 assert.equal(typeof extension.deactivate, 'function');
 assert.equal(typeof extension.__test.parseWorktreeListPorcelainZero, 'function');
@@ -42,6 +47,9 @@ assert.equal(extension.__test.isValidSystemImage(''), false);
 assert.equal(extension.__test.isValidBaseReference('origin/main'), true);
 assert.equal(extension.__test.isValidBaseReference('feature/my-change'), true);
 assert.equal(extension.__test.isValidBaseReference('0123456789abcdef0123456789abcdef01234567'), true);
+assert.equal(extension.__test.isValidBaseReference('HEAD~1'), true);
+assert.equal(extension.__test.isValidBaseReference('HEAD^2'), true);
+assert.equal(extension.__test.isValidBaseReference('HEAD@{1}'), true);
 assert.equal(extension.__test.isValidBaseReference('-upload-pack=touch pwn'), false);
 assert.equal(extension.__test.isValidBaseReference('a b'), false);
 assert.equal(extension.__test.isValidBaseReference('a..b'), false);
@@ -140,6 +148,11 @@ assert.equal(
   extension.__test.pathIsInsideDirectory(path.join('/repo', 'worktrees', 'feature'), repositoryRootPath),
   false);
 
+// A child literally named '..foo' is inside the directory, not a parent jump.
+assert.equal(
+  extension.__test.pathIsInsideDirectory(path.join(repositoryRootPath, '..foo'), repositoryRootPath),
+  true);
+
 const homeDirectoryPath = path.join('/home', 'developer');
 
 assert.equal(
@@ -178,6 +191,14 @@ assert.throws(
     pathExistsSync: () => false,
   }),
   /Open a local checkout with a .devcontainer\/devcontainer.json configuration/u);
+});
+
+// Registered here (the implementations below are hoisted function
+// declarations) so the whole suite runs sequentially under one describe.
+test('dev-container workspace command flows', runCommandFlowTests);
+test('android device selection and emulator spawn flows', runAndroidDeviceSelectionTests);
+test('emulator spawn races and cancellation', runEmulatorSpawnRaceTests);
+test('settings, trust gating, configuration changes and execCommand', runSettingsAndExecTests);
 
 async function runWithMockedExecFile(commandResults, callback) {
   const originalExecFile = childProcess.execFile;
@@ -734,6 +755,17 @@ async function runEmulatorSpawnRaceTests() {
 
   assert.equal(lateTracker.getFailure(), null);
   assert.ok(!lateLines.some((line) => line.includes('Failed to launch emulator process')));
+
+  // Cancellation: an already-cancelled token rejects instead of polling.
+  await assert.rejects(
+    extension.__test.pollUntilEmulatorBooted(
+      'adb',
+      'MAUI_Emulator_API_36',
+      { appendLine: () => undefined },
+      new Set(),
+      undefined,
+      { isCancellationRequested: true }),
+    (error) => /cancelled/.test(error.message));
 }
 
 // Settings helpers + spawn-based execCommand against the real node binary:
@@ -784,13 +816,57 @@ async function runSettingsAndExecTests() {
       15_000,
       1024),
     (error) => /exceeded the maximum output length/.test(error.message));
+
+  // Workspace trust gates emulator start/create (host-process spawning);
+  // read-only inspection stays available in Restricted Mode.
+  const previousIsTrusted = vscode.workspace.isTrusted;
+  const previousGetConfigurationForTrust = vscode.workspace.getConfiguration;
+
+  try {
+    vscode.workspace.isTrusted = false;
+    vscode.__test.resetTestState();
+    const trustContext = { subscriptions: [] };
+    extension.activate(trustContext);
+
+    const startIfNeededRegistration = vscode.__test.registeredCommands.find((registeredCommand) =>
+      registeredCommand.command === 'devContainerHostControl.startEmulatorIfNeeded');
+    const createRegistration = vscode.__test.registeredCommands.find((registeredCommand) =>
+      registeredCommand.command === 'devContainerHostControl.createEmulator');
+
+    await assert.rejects(
+      startIfNeededRegistration.callback(),
+      (error) => /Trust the workspace before starting an Android emulator/.test(error.message));
+    await assert.rejects(
+      createRegistration.callback(),
+      (error) => /Trust the workspace before creating an Android emulator/.test(error.message));
+
+    for (const subscription of trustContext.subscriptions) {
+      subscription.dispose?.();
+    }
+
+    // Configuration changes re-resolve the SDK/adb paths without a reload.
+    vscode.workspace.isTrusted = true;
+    vscode.__test.resetTestState();
+    vscode.workspace.getConfiguration = () => ({
+      get: (settingName, defaultValue) => settingName === 'devContainerHostControl.androidSdkPath'
+        ? '/opt/android/sdk2'
+        : defaultValue,
+    });
+    const configContext = { subscriptions: [] };
+    extension.activate(configContext);
+
+    await vscode.__test.fireConfigurationChange('devContainerHostControl');
+
+    assert.ok(vscode.__test.outputLines.some((line) =>
+      line.includes('Re-resolved Android SDK root: /opt/android/sdk2')));
+
+    for (const subscription of configContext.subscriptions) {
+      subscription.dispose?.();
+    }
+  } finally {
+    vscode.workspace.isTrusted = previousIsTrusted;
+    vscode.workspace.getConfiguration = previousGetConfigurationForTrust;
+  }
 }
 
-runCommandFlowTests()
-  .then(() => runAndroidDeviceSelectionTests())
-  .then(() => runEmulatorSpawnRaceTests())
-  .then(() => runSettingsAndExecTests())
-  .catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
-  });
+});

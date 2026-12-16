@@ -1,4 +1,7 @@
+'use strict';
+
 const childProcess = require('node:child_process');
+const dnsPromises = require('node:dns/promises');
 const http = require('node:http');
 const https = require('node:https');
 const net = require('node:net');
@@ -34,10 +37,8 @@ const browserTabStateRefreshDelayMilliseconds = 250;
 const endpointReadinessTimeoutMilliseconds = 1000;
 const defaultDashboardAddress = 'http://localhost:15077';
 const defaultWebApplicationAddress = 'http://localhost:5258';
-const defaultWebHealthAddress = `${defaultWebApplicationAddress}/health`;
 const integratedDashboardLaunchConfigurationName = '🌐 Workspace Dashboard (integrated browser)';
 const integratedWebLaunchConfigurationName = '🌐 Workspace Web (integrated browser)';
-const integratedWebReuseLaunchConfigurationName = '🌐 Workspace Web (reuse integrated browser tab)';
 const fullStackLaunchConfigurationName = '🚀 Workspace: Full Stack';
 const fullStackReuseLaunchConfigurationName = '🚀 Workspace: Full Stack (reuse browser tabs)';
 const openExistingStackLaunchConfigurationName = '🌐 Full Stack: Open Existing Stack';
@@ -480,6 +481,139 @@ const maximumEndpointTextBytes = 1024 * 1024;
 // without credentials, and never link-local/cloud-metadata destinations —
 // a crafted runtime-state file must not turn a status check into an SSRF
 // probe against internal services.
+//
+// Policy: IP-literal hosts are denied in link-local (169.254.0.0/16,
+// fe80::/10), CGNAT (100.64.0.0/10, includes Alibaba IMDS 100.100.100.200),
+// unspecified/multicast/reserved/benchmarking/documentation ranges, and the
+// well-known cloud-metadata addresses (169.254.169.254, fd00:ec2::254).
+// Loopback and RFC1918/docker-gateway addresses stay allowed because the
+// tracked full-stack endpoints legitimately live there in a dev container.
+// Non-literal hostnames are denied only for known metadata names here and
+// additionally DNS-checked in probeEndpointReadiness/fetchEndpointText
+// (all resolved addresses must pass the same IP policy); a residual DNS
+// TOCTOU remains because http.request re-resolves the name.
+const deniedMetadataHostnames = new Set([
+    'metadata.google.internal',
+    'metadata',
+    'instance-data',
+]);
+
+function parseIpv4Address(hostname) {
+    const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
+
+    if (!match) {
+        return null;
+    }
+
+    const octets = match.slice(1).map((part) => Number.parseInt(part, 10));
+    return octets.every((octet) => octet >= 0 && octet <= 255) ? octets : null;
+}
+
+function isDeniedIpv4Address([firstOctet, secondOctet]) {
+    return firstOctet === 0 // 0.0.0.0/8 "this host"
+        || firstOctet === 169 && secondOctet === 254 // 169.254.0.0/16 link-local (incl. cloud IMDS)
+        || firstOctet === 100 && secondOctet >= 64 && secondOctet <= 127 // 100.64.0.0/10 CGNAT
+        || firstOctet === 192 && secondOctet === 0 // 192.0.0.0/24 incl. NAT64 well-known
+        || firstOctet === 198 && (secondOctet === 18 || secondOctet === 19) // 198.18.0.0/15 benchmarking
+        || firstOctet >= 224; // multicast (224/4) and reserved (240/4, incl. 255.255.255.255)
+}
+
+function parseIpv6Groups(hostname) {
+    const withoutZone = hostname.split('%')[0];
+    const compressionIndex = withoutZone.indexOf('::');
+
+    if (compressionIndex < 0 && (withoutZone.match(/:/g) ?? []).length !== 7) {
+        return null;
+    }
+
+    const expandSide = (side) => {
+        if (side.length === 0) {
+            return [];
+        }
+
+        const groups = [];
+
+        for (const part of side.split(':')) {
+            if (part.includes('.')) {
+                const ipv4Octets = parseIpv4Address(part);
+
+                if (!ipv4Octets) {
+                    return null;
+                }
+
+                groups.push((ipv4Octets[0] << 8) | ipv4Octets[1], (ipv4Octets[2] << 8) | ipv4Octets[3]);
+            } else if (/^[0-9a-f]{1,4}$/.test(part)) {
+                groups.push(Number.parseInt(part, 16));
+            } else {
+                return null;
+            }
+        }
+
+        return groups;
+    };
+
+    const leftGroups = expandSide(compressionIndex >= 0 ? withoutZone.slice(0, compressionIndex) : withoutZone);
+
+    if (leftGroups === null) {
+        return null;
+    }
+
+    if (compressionIndex < 0) {
+        return leftGroups.length === 8 ? leftGroups : null;
+    }
+
+    const rightGroups = expandSide(withoutZone.slice(compressionIndex + 2));
+
+    if (rightGroups === null || leftGroups.length + rightGroups.length > 7) {
+        return null;
+    }
+
+    return [
+        ...leftGroups,
+        ...new Array(8 - leftGroups.length - rightGroups.length).fill(0),
+        ...rightGroups,
+    ];
+}
+
+function ipv4OctetsFromIpv6Groups(groups) {
+    return [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff];
+}
+
+function isDeniedIpv6Address(groups) {
+    const isIpv4Mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
+    const isNat64WellKnown = groups[0] === 0x64 && groups[1] === 0xff9b
+        && groups.slice(2, 6).every((group) => group === 0);
+
+    if (isIpv4Mapped || isNat64WellKnown) {
+        return isDeniedIpv4Address(ipv4OctetsFromIpv6Groups(groups));
+    }
+
+    const isAwsIpv6Metadata = groups[0] === 0xfd00 && groups[1] === 0xec2
+        && groups.slice(2, 7).every((group) => group === 0) && groups[7] === 0x254;
+    const isDocumentation = groups[0] === 0x2001 && groups[1] === 0xdb8;
+
+    return groups.every((group) => group === 0) // :: unspecified
+        || (groups[0] & 0xffc0) === 0xfe80 // fe80::/10 link-local
+        || (groups[0] & 0xff00) === 0xff00 // ff00::/8 multicast
+        || isAwsIpv6Metadata
+        || isDocumentation;
+}
+
+function isDeniedIpLiteralHostname(hostname) {
+    const ipv4Octets = parseIpv4Address(hostname);
+
+    if (ipv4Octets) {
+        return isDeniedIpv4Address(ipv4Octets);
+    }
+
+    if (!hostname.includes(':')) {
+        return false;
+    }
+
+    const ipv6Groups = parseIpv6Groups(hostname.replace(/^\[|\]$/g, ''));
+    return ipv6Groups === null || isDeniedIpv6Address(ipv6Groups);
+}
+
 function isEndpointProbeAllowed(endpointAddress) {
     if (typeof endpointAddress !== 'string' || endpointAddress.trim().length === 0) {
         return false;
@@ -499,14 +633,8 @@ function isEndpointProbeAllowed(endpointAddress) {
         const hostname = endpointUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
 
         if (hostname.length === 0
-            || hostname === 'metadata.google.internal'
-            || hostname === 'metadata'
-            || hostname === 'instance-data'
-            || hostname.startsWith('169.254.')
-            || hostname.startsWith('fe80:')
-            || hostname.startsWith('fe9:')
-            || hostname.startsWith('fea:')
-            || hostname.startsWith('feb:')) {
+            || deniedMetadataHostnames.has(hostname)
+            || isDeniedIpLiteralHostname(hostname)) {
             return false;
         }
 
@@ -516,9 +644,44 @@ function isEndpointProbeAllowed(endpointAddress) {
     }
 }
 
-function probeEndpointReadiness(endpointAddress) {
+// DNS names resolve at connect time, so a name that resolves into a denied
+// range (rebinding/internal name) must not be probed. Bounded lookup; on any
+// failure the probe fails closed (the subsequent connect would fail anyway
+// for unresolvable names, except /etc/hosts entries which lookup honours).
+async function isEndpointDnsResolutionAllowed(endpointAddress) {
+    let hostname;
+
+    try {
+        hostname = new URL(endpointAddress).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    } catch {
+        return false;
+    }
+
+    if (parseIpv4Address(hostname) || hostname.includes(':')) {
+        return !isDeniedIpLiteralHostname(hostname);
+    }
+
+    try {
+        const lookupPromise = dnsPromises.lookup(hostname, { all: true, verbatim: true });
+        const timeoutPromise = new Promise((resolve) => {
+            setTimeout(() => resolve(null), endpointReadinessTimeoutMilliseconds);
+        });
+        const records = await Promise.race([lookupPromise, timeoutPromise]);
+
+        return Array.isArray(records) && records.length > 0
+            && records.every((record) => !isDeniedIpLiteralHostname(record.address.toLowerCase()));
+    } catch {
+        return false;
+    }
+}
+
+async function probeEndpointReadiness(endpointAddress) {
     if (!isEndpointProbeAllowed(endpointAddress)) {
-        return Promise.resolve(false);
+        return false;
+    }
+
+    if (!await isEndpointDnsResolutionAllowed(endpointAddress)) {
+        return false;
     }
 
     return new Promise((resolve) => {
@@ -537,6 +700,7 @@ function probeEndpointReadiness(endpointAddress) {
             const endpointUrl = new URL(endpointAddress);
             const transport = endpointUrl.protocol === 'https:' ? https : http;
             const request = transport.request(endpointUrl, { method: 'GET' }, (response) => {
+                response.on('error', () => resolveReadiness(false));
                 response.resume();
                 const statusCode = response.statusCode ?? 500;
                 resolveReadiness(statusCode >= 200 && statusCode < 400);
@@ -573,9 +737,13 @@ async function probeWebRuntimeReadiness(webApplicationAddress) {
     return await probeEndpointReadiness(`${normalizedWebApplicationAddress}/${runtimeAssetRelativePath}`);
 }
 
-function fetchEndpointText(endpointAddress) {
+async function fetchEndpointText(endpointAddress) {
     if (!isEndpointProbeAllowed(endpointAddress)) {
-        return Promise.resolve(null);
+        return null;
+    }
+
+    if (!await isEndpointDnsResolutionAllowed(endpointAddress)) {
+        return null;
     }
 
     return new Promise((resolve) => {
@@ -594,6 +762,7 @@ function fetchEndpointText(endpointAddress) {
             const endpointUrl = new URL(endpointAddress);
             const transport = endpointUrl.protocol === 'https:' ? https : http;
             const request = transport.request(endpointUrl, { method: 'GET' }, (response) => {
+                response.on('error', () => resolveText(null));
                 const statusCode = response.statusCode ?? 500;
                 if (statusCode < 200 || statusCode >= 400) {
                     response.resume();
@@ -2190,6 +2359,8 @@ async function runCaptureAndroidAppLogs(writeEmitter, outputChannel) {
 }
 
 async function closeWorkspaceWebBrowserTabs(writeEmitter, outputChannel) {
+    assertTrustedWorkspaceForHostRoutedWork();
+
     const workspaceRootPath = getWorkspaceRootPath();
 
     if (!workspaceRootPath) {
@@ -2269,13 +2440,16 @@ function execFileAsync(executablePath, executableArguments, options = {}) {
             cwd: options.cwd,
             env: options.env,
             windowsHide: true,
-            detached: true,
+            detached: process.platform !== 'win32',
         });
+
+        let outputByteLength = 0;
 
         const appendOutput = (isStandardError, chunk) => {
             // Stop appending once the cap tripped: the tree kill below is
             // asynchronous, and a flooding child must not keep growing
-            // these strings while the kill is in flight.
+            // these strings while the kill is in flight. Count bytes, not
+            // UTF-16 code units, so multi-byte output cannot slip past.
             if (maximumOutputExceeded) {
                 return;
             }
@@ -2286,7 +2460,9 @@ function execFileAsync(executablePath, executableArguments, options = {}) {
                 standardOutput += chunk;
             }
 
-            if (standardOutput.length + standardError.length > maximumOutputLength) {
+            outputByteLength += Buffer.byteLength(chunk, 'utf8');
+
+            if (outputByteLength > maximumOutputLength) {
                 maximumOutputExceeded = true;
                 if (!childHasExited) {
                     void killChildProcessTree(child);
@@ -2316,7 +2492,7 @@ function execFileAsync(executablePath, executableArguments, options = {}) {
             childHasExited = true;
             clearTimeout(timeoutTimer);
 
-            if (exitCode === 0 && !signal && !spawnFailure) {
+            if (exitCode === 0 && !signal && !spawnFailure && !maximumOutputExceeded) {
                 resolve({ stdout: standardOutput, stderr: standardError });
                 return;
             }
@@ -2803,7 +2979,11 @@ class WorkspaceFullStackLaunchTool {
         };
     }
 
-    async invoke(_options, _token) {
+    async invoke(_options, token) {
+        if (token?.isCancellationRequested) {
+            throw new Error('The Workspace launch was cancelled before it started.');
+        }
+
         const launchResult = await this.invokeLaunchCommand();
 
         if (!launchResult || typeof launchResult !== 'object') {
@@ -2839,7 +3019,11 @@ class WorkspaceNamedDebugEntryLaunchTool {
         };
     }
 
-    async invoke(options, _token) {
+    async invoke(options, token) {
+        if (token?.isCancellationRequested) {
+            throw new Error('Starting the exact debug entry was cancelled before it started.');
+        }
+
         const debugConfigurationName = normalizeDebugConfigurationName(options.input?.debugConfigurationName);
 
         if (debugConfigurationName.length === 0) {
@@ -3048,9 +3232,14 @@ function deactivate() {
     return undefined;
 }
 
+// Test helpers are exported only when the smoke-test launcher opts in via
+// VSCODE_EXTENSION_TEST_HELPERS=1; the packaged VSIX never exposes them.
+const testHelpersEnabled = process.env.VSCODE_EXTENSION_TEST_HELPERS === '1';
+
 module.exports = {
     activate,
     deactivate,
+    ...(testHelpersEnabled ? {
     __test: {
         buildVisibleDebugEntriesSummary,
         containsAndroidDeviceReadyMarker,
@@ -3072,5 +3261,6 @@ module.exports = {
         createBrowserTabStateDocument,
         getHostControlExtensionSourceMetadata,
         buildHostControlVsixCandidatePaths
-    }
+    },
+    } : {}),
 };

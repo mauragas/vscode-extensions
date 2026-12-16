@@ -2,7 +2,7 @@
 
 This repository contains VS Code extensions, including [Git Branches Panel](https://marketplace.visualstudio.com/items?itemName=karolis-mauragas.git-branches-panel), Workspace Control, and Dev Container Host Control.
 
-Workspace Control is distributed by copying it into a consuming workspace's dev container, and Dev Container Host Control is distributed as a locally packaged `.vsix` (see each extension's README); neither is published on the Visual Studio Marketplace at this time. Both cross a trust boundary by design — Workspace Control runs inside a dev container and Dev Container Host Control executes host tools (Git, `adb`, the Android emulator/`avdmanager`, the `devcontainer` CLI) on the local machine — so please read the Security and privacy notes in each extension's README before installing them.
+Workspace Control is distributed by copying it into a consuming workspace's dev container, and Dev Container Host Control is distributed as a locally packaged `.vsix` (see each extension's README); neither is published on the Visual Studio Marketplace yet — manual Trusted Publishing (OIDC) via `.github/workflows/publish.yml` is set up but no Marketplace release has been cut. Both cross a trust boundary by design — Workspace Control runs inside a dev container and Dev Container Host Control executes host tools (Git, `adb`, the Android emulator/`avdmanager`, the `devcontainer` CLI) on the local machine — so please read the Security and privacy notes in each extension's README before installing them.
 
 ## Supported Versions
 

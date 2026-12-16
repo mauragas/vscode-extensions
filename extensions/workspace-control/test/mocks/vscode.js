@@ -26,16 +26,42 @@ class LanguageModelTextPart {
 
 class EventEmitter {
   constructor() {
-    this.event = () => undefined;
+    this.listeners = new Set();
+    this.isDisposed = false;
+    this.event = (listener) => {
+      this.listeners.add(listener);
+      return { dispose: () => this.listeners.delete(listener) };
+    };
   }
 
-  fire() {
-    return undefined;
+  fire(data) {
+    if (this.isDisposed) {
+      return;
+    }
+
+    for (const listener of [...this.listeners]) {
+      listener(data);
+    }
   }
 
   dispose() {
-    return undefined;
+    this.isDisposed = true;
+    this.listeners.clear();
   }
+}
+
+const registeredCommands = [];
+const registeredTools = [];
+const registeredTaskProviders = [];
+const executedCommands = [];
+const outputLines = [];
+
+function resetTestState() {
+  registeredCommands.length = 0;
+  registeredTools.length = 0;
+  registeredTaskProviders.length = 0;
+  executedCommands.length = 0;
+  outputLines.length = 0;
 }
 
 class Task {}
@@ -62,24 +88,70 @@ module.exports = {
       onDidChangeTabs: () => ({ dispose: () => undefined }),
       onDidChangeTabGroups: () => ({ dispose: () => undefined }),
     },
-    createOutputChannel: () => ({ appendLine: () => undefined, dispose: () => undefined }),
+    createOutputChannel: () => ({
+      appendLine: (line) => outputLines.push(line),
+      dispose: () => undefined,
+    }),
     showQuickPick: async () => undefined,
     showErrorMessage: async () => undefined,
     showInformationMessage: async () => undefined,
     showWarningMessage: async () => undefined,
   },
   commands: {
-    executeCommand: async () => undefined,
+    executeCommand: async (command, ...args) => {
+      executedCommands.push({ command, args });
+      return undefined;
+    },
     getCommands: async () => [],
-    registerCommand: () => ({ dispose: () => undefined }),
+    registerCommand: (command, callback) => {
+      const registration = { command, callback };
+      registeredCommands.push(registration);
+      return {
+        dispose: () => {
+          const index = registeredCommands.indexOf(registration);
+
+          if (index >= 0) {
+            registeredCommands.splice(index, 1);
+          }
+        },
+      };
+    },
   },
   debug: {
     startDebugging: async () => true,
   },
   env: { remoteName: 'dev-container' },
   extensions: { getExtension: () => undefined },
-  lm: { registerTool: () => ({ dispose: () => undefined }) },
-  tasks: { registerTaskProvider: () => ({ dispose: () => undefined }) },
+  lm: {
+    registerTool: (name, tool) => {
+      const registration = { name, tool };
+      registeredTools.push(registration);
+      return {
+        dispose: () => {
+          const index = registeredTools.indexOf(registration);
+
+          if (index >= 0) {
+            registeredTools.splice(index, 1);
+          }
+        },
+      };
+    },
+  },
+  tasks: {
+    registerTaskProvider: (type, provider) => {
+      const registration = { type, provider };
+      registeredTaskProviders.push(registration);
+      return {
+        dispose: () => {
+          const index = registeredTaskProviders.indexOf(registration);
+
+          if (index >= 0) {
+            registeredTaskProviders.splice(index, 1);
+          }
+        },
+      };
+    },
+  },
   Uri: {
     file: (filePath) => ({ fsPath: filePath, scheme: 'file', toString: () => filePath }),
     joinPath: (root, ...segments) => ({ fsPath: [root.fsPath, ...segments].join('/') }),
@@ -100,4 +172,12 @@ module.exports = {
   TabInputNotebook,
   TabInputNotebookDiff,
   TabInputTerminal,
+  __test: {
+    executedCommands,
+    outputLines,
+    registeredCommands,
+    registeredTaskProviders,
+    registeredTools,
+    resetTestState,
+  },
 };

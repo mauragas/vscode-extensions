@@ -1,3 +1,5 @@
+'use strict';
+
 const childProcess = require('node:child_process');
 const fileSystemSync = require('node:fs');
 const fs = require('node:fs/promises');
@@ -81,10 +83,20 @@ function isValidBaseReference(value) {
     }
 
     const trimmedValue = value.trim();
+    // Allow ordinary refs plus commit-ish suffixes (HEAD~1, HEAD^2,
+    // HEAD@{1}); still reject flag injection (leading '-'), ranges ('..'),
+    // whitespace/control characters, and ref-format metacharacters. The
+    // value is only ever passed as a spawn argument, never through a shell.
     return trimmedValue.length > 0
         && !trimmedValue.startsWith('-')
         && !trimmedValue.includes('..')
-        && !/[\s~^:?*[\]\\]/.test(trimmedValue);
+        && !trimmedValue.startsWith('/')
+        && !trimmedValue.endsWith('/')
+        && !trimmedValue.endsWith('.lock')
+        && !/[\s:?*[\]\\]/.test(trimmedValue)
+        && !/[\u0000-\u001f\u007f]/.test(trimmedValue)
+        && /^(?:[A-Za-z0-9][A-Za-z0-9._/-]*?)?(?:~[0-9]*|\^[0-9]*|@\{[0-9]+\})*$/.test(trimmedValue)
+        && trimmedValue !== '@';
 }
 
 // ── Timing ─────────────────────────────────────────────────────────────────
@@ -157,7 +169,7 @@ function discoverAndroidSdkRoot(outputChannel) {
 
     for (const candidate of platformCandidates) {
         try {
-            require('node:fs').accessSync(candidate);
+            fileSystemSync.accessSync(candidate);
             outputChannel.appendLine(`Discovered Android SDK path from common location: ${candidate}`);
             return candidate;
         } catch {
@@ -181,7 +193,7 @@ function discoverAdbPath(sdkRoot, outputChannel) {
         const sdkAdbPath = path.join(sdkRoot, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb');
 
         try {
-            require('node:fs').accessSync(sdkAdbPath);
+            fileSystemSync.accessSync(sdkAdbPath);
             outputChannel.appendLine(`Discovered adb at: ${sdkAdbPath}`);
             return sdkAdbPath;
         } catch {
@@ -206,7 +218,7 @@ function discoverAvdManagerPath(sdkRoot, outputChannel) {
 
     for (const candidate of candidates) {
         try {
-            require('node:fs').accessSync(candidate);
+            fileSystemSync.accessSync(candidate);
             outputChannel.appendLine(`Discovered avdmanager at: ${candidate}`);
             return candidate;
         } catch {
@@ -226,7 +238,7 @@ function discoverEmulatorPath(sdkRoot, outputChannel) {
     const emulatorBinary = path.join(sdkRoot, 'emulator', process.platform === 'win32' ? 'emulator.exe' : 'emulator');
 
     try {
-        require('node:fs').accessSync(emulatorBinary);
+        fileSystemSync.accessSync(emulatorBinary);
         outputChannel.appendLine(`Discovered emulator at: ${emulatorBinary}`);
         return emulatorBinary;
     } catch {
@@ -324,7 +336,9 @@ function execCommand(
         const normalizedCommand = normalizeCommandForExecution(commandPath, commandArguments);
         const formattedCommand = formatCommandForLogging(commandPath, commandArguments);
 
-        outputChannel.appendLine(`Running: ${formattedCommand}`);
+        if (executionOptions.quiet !== true) {
+            outputChannel.appendLine(`Running: ${formattedCommand}`);
+        }
 
         let standardOutput = '';
         let standardError = '';
@@ -344,6 +358,8 @@ function execCommand(
             },
         );
 
+        let outputByteLength = 0;
+
         const appendOutput = (isStandardError, chunk) => {
             if (maximumOutputExceeded) {
                 return;
@@ -355,7 +371,11 @@ function execCommand(
                 standardOutput += chunk;
             }
 
-            if (standardOutput.length + standardError.length > maxBufferBytes) {
+            // Count bytes, not UTF-16 code units, so multi-byte output
+            // cannot slip past the cap.
+            outputByteLength += Buffer.byteLength(chunk, 'utf8');
+
+            if (outputByteLength > maxBufferBytes) {
                 maximumOutputExceeded = true;
                 if (!childHasExited) {
                     void killChildProcessTreeLocal(child);
@@ -382,7 +402,7 @@ function execCommand(
             childHasExited = true;
             clearTimeout(timeoutTimer);
 
-            if (standardError.trim().length > 0) {
+            if (executionOptions.quiet !== true && standardError.trim().length > 0) {
                 outputChannel.appendLine(`stderr: ${standardError.trim()}`);
             }
 
@@ -788,7 +808,8 @@ function pathIsInsideDirectory(candidatePath, directoryPath) {
     const relativePath = path.relative(resolvedDirectoryPath, resolvedCandidatePath);
 
     return relativePath.length > 0
-        && !relativePath.startsWith('..')
+        && relativePath !== '..'
+        && !relativePath.startsWith(`..${path.sep}`)
         && !path.isAbsolute(relativePath);
 }
 
@@ -1394,13 +1415,24 @@ async function handleOpenDevContainerWorkspace(outputChannel, options = {}) {
 
 // ── Android status data fetching ───────────────────────────────────────────
 
-async function getConnectedDevices(adbPath, outputChannel) {
+async function getConnectedDevices(adbPath, outputChannel, options = {}) {
     try {
-        const adbOutput = await execCommand(adbPath, ['devices', '-l'], outputChannel);
+        const adbOutput = await execCommand(
+            adbPath,
+            ['devices', '-l'],
+            outputChannel,
+            15_000,
+            1024 * 1024,
+            { quiet: options.quiet === true },
+        );
         return { success: true, devices: parseAdbDevices(adbOutput) };
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        outputChannel.appendLine(`Failed to list devices: ${message}`);
+
+        if (options.quiet !== true) {
+            outputChannel.appendLine(`Failed to list devices: ${message}`);
+        }
+
         return { success: false, devices: [], error: message };
     }
 }
@@ -1648,7 +1680,7 @@ function trackEmulatorSpawnFailure(emulatorProcess, emulatorPath, outputChannel)
     };
 }
 
-async function pollUntilEmulatorBooted(adbPath, avdName, outputChannel, existingEmulatorSerialNumbers = new Set(), spawnFailureTracker = undefined) {
+async function pollUntilEmulatorBooted(adbPath, avdName, outputChannel, existingEmulatorSerialNumbers = new Set(), spawnFailureTracker = undefined, cancellationToken = undefined) {
     const startTime = Date.now();
 
     const findBootedEmulatorDevice = async () => {
@@ -1685,6 +1717,10 @@ async function pollUntilEmulatorBooted(adbPath, avdName, outputChannel, existing
     };
 
     while (Date.now() - startTime < emulatorStartupTimeoutMilliseconds) {
+        if (cancellationToken?.isCancellationRequested) {
+            throw new Error(`Waiting for emulator '${avdName}' was cancelled.`);
+        }
+
         if (spawnFailureTracker?.getFailure()) {
             return resolveSpawnFailureRace();
         }
@@ -1697,7 +1733,17 @@ async function pollUntilEmulatorBooted(adbPath, avdName, outputChannel, existing
             pollWaits.push(spawnFailureTracker.failurePromise);
         }
 
-        await Promise.race(pollWaits);
+        if (cancellationToken?.onCancellationRequested) {
+            pollWaits.push(new Promise((resolve) => {
+                cancellationToken.onCancellationRequested(() => resolve('cancelled'));
+            }));
+        }
+
+        const pollOutcome = await Promise.race(pollWaits);
+
+        if (pollOutcome === 'cancelled' || cancellationToken?.isCancellationRequested) {
+            throw new Error(`Waiting for emulator '${avdName}' was cancelled.`);
+        }
 
         if (spawnFailureTracker?.getFailure()) {
             return resolveSpawnFailureRace();
@@ -1730,6 +1776,8 @@ function spawnEmulatorDetached(emulatorPath, avdName, outputChannel) {
 }
 
 async function handleStartEmulatorByName(outputChannel, androidState, avdName) {
+    assertTrustedWorkspaceForWorkspaceWork('starting an Android emulator');
+
     if (!isValidAvdName(avdName)) {
         const message = `Cannot start emulator: '${avdName}' is not a valid AVD name.`;
         void vscode.window.showErrorMessage(message);
@@ -1786,6 +1834,8 @@ async function handleStartEmulatorByName(outputChannel, androidState, avdName) {
 }
 
 async function handleStartEmulatorIfNeeded(outputChannel, androidState) {
+    assertTrustedWorkspaceForWorkspaceWork('starting an Android emulator if needed');
+
     let lastDevices = [];
 
     if (androidState.adbPath) {
@@ -1865,6 +1915,8 @@ async function handleStartEmulatorIfNeeded(outputChannel, androidState) {
 }
 
 async function handleStartEmulator(outputChannel, androidState) {
+    assertTrustedWorkspaceForWorkspaceWork('starting an Android emulator');
+
     const avdsResult = await getAvailableAvds(androidState.sdkRoot, outputChannel);
     androidState.treeProvider.updateAvds(avdsResult.avds);
 
@@ -2149,6 +2201,8 @@ async function createAvdAndRefresh(avdManagerPath, avdName, systemImage, outputC
 }
 
 async function handleCreateEmulator(outputChannel, androidState) {
+    assertTrustedWorkspaceForWorkspaceWork('creating an Android emulator');
+
     const avdManagerPath = discoverAvdManagerPath(androidState.sdkRoot, outputChannel);
     const sdkManagerPath = discoverSdkManagerPath(androidState.sdkRoot);
 
@@ -2490,7 +2544,13 @@ class StartAndroidEmulatorTool {
         };
     }
 
-    async invoke(options, _token) {
+    async invoke(options, token) {
+        assertTrustedWorkspaceForWorkspaceWork('starting an Android emulator');
+
+        if (token?.isCancellationRequested) {
+            throw new Error('Starting the Android emulator was cancelled.');
+        }
+
         const avdName = typeof options?.input?.avdName === 'string' ? options.input.avdName.trim() : '';
 
         if (!avdName) {
@@ -2550,6 +2610,7 @@ class StartAndroidEmulatorTool {
             this.outputChannel,
             existingEmulatorSerialNumbers,
             spawnFailureTracker,
+            token,
         );
 
         const devicesResult = await getConnectedDevices(androidState.adbPath, this.outputChannel);
@@ -2601,7 +2662,13 @@ class CreateAndroidEmulatorTool {
         };
     }
 
-    async invoke(options, _token) {
+    async invoke(options, token) {
+        assertTrustedWorkspaceForWorkspaceWork('creating an Android emulator');
+
+        if (token?.isCancellationRequested) {
+            throw new Error('Creating the Android emulator was cancelled.');
+        }
+
         const avdName = typeof options?.input?.avdName === 'string' ? options.input.avdName.trim() : '';
         const systemImage = typeof options?.input?.systemImage === 'string' ? options.input.systemImage.trim() : '';
 
@@ -2754,6 +2821,28 @@ function activate(context) {
 
     context.subscriptions.push(...commandRegistrations, ...languageModelToolRegistrations);
 
+    // Re-resolve the SDK/adb paths when the machine-scoped settings change,
+    // instead of requiring a window reload (previously cached at activation).
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeConfiguration(async (event) => {
+            if (!event.affectsConfiguration('devContainerHostControl')) {
+                return;
+            }
+
+            androidState.sdkRoot = discoverAndroidSdkRoot(outputChannel);
+            androidState.adbPath = discoverAdbPath(androidState.sdkRoot, outputChannel);
+            outputChannel.appendLine(
+                `Re-resolved Android SDK root: ${androidState.sdkRoot ?? '(not found)'}; adb path: ${androidState.adbPath}`);
+
+            try {
+                await handleRefreshAndroidStatus(outputChannel, androidState);
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                outputChannel.appendLine(`Android status refresh after configuration change failed: ${message}`);
+            }
+        }),
+    );
+
     // Perform an initial device + AVD refresh after a short startup delay.
     const startupRefreshTimeout = setTimeout(async () => {
         try {
@@ -2781,10 +2870,24 @@ function activate(context) {
         isBackgroundRefreshInProgress = true;
 
         try {
-            const result = await getConnectedDevices(androidState.adbPath, outputChannel);
+            const result = await getConnectedDevices(androidState.adbPath, outputChannel, { quiet: true });
             androidState.treeProvider.updateDevices(result.devices);
             updateStatusBar(androidState.statusBarItem, result.devices);
-            consecutiveBackgroundRefreshFailures = 0;
+
+            // getConnectedDevices reports failures as success:false rather
+            // than throwing, so count those here too — otherwise the
+            // stop-after-repeated-failures guard below never triggers.
+            if (result.success) {
+                consecutiveBackgroundRefreshFailures = 0;
+            } else {
+                consecutiveBackgroundRefreshFailures += 1;
+                outputChannel.appendLine(`Background device refresh failed (${consecutiveBackgroundRefreshFailures}): ${result.error}`);
+
+                if (consecutiveBackgroundRefreshFailures >= 3) {
+                    clearInterval(deviceRefreshInterval);
+                    outputChannel.appendLine('Stopping background Android device refresh after repeated failures (adb may not be installed). Run the Refresh Android Status command to retry.');
+                }
+            }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             consecutiveBackgroundRefreshFailures += 1;
@@ -2810,9 +2913,14 @@ function deactivate() {
     return undefined;
 }
 
+// Test helpers are exported only when the smoke-test launcher opts in via
+// VSCODE_EXTENSION_TEST_HELPERS=1; the packaged VSIX never exposes them.
+const testHelpersEnabled = process.env.VSCODE_EXTENSION_TEST_HELPERS === '1';
+
 module.exports = {
     activate,
     deactivate,
+    ...(testHelpersEnabled ? {
     __test: {
         choosePreferredInstallTarget,
         findReadyDevice,
@@ -2834,4 +2942,5 @@ module.exports = {
         isValidSystemImage,
         shouldExposeAdbServerToLocalNetwork,
     },
+    } : {}),
 };
