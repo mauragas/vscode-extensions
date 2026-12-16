@@ -21,6 +21,51 @@ assert.equal(extension.__test.containsAndroidDeviceReadyMarker('noise\rAndroid d
 assert.equal(extension.__test.containsAndroidDeviceReadyMarker('something said: Android device ready. today'), false);
 assert.equal(extension.__test.containsAndroidDeviceReadyMarker('Android device ready. (best effort)'), false);
 
+// Version comparison for companion auto-install: numeric core comparison,
+// equality, and release > prerelease of the same core.
+assert.equal(typeof extension.__test.compareExtensionVersions, 'function');
+assert.equal(extension.__test.compareExtensionVersions('0.3.1', '0.3.0'), 1);
+assert.equal(extension.__test.compareExtensionVersions('0.3.0', '0.3.1'), -1);
+assert.equal(extension.__test.compareExtensionVersions('0.3.1', '0.3.1'), 0);
+assert.equal(extension.__test.compareExtensionVersions('1.0', '1.0.0'), 0);
+assert.equal(extension.__test.compareExtensionVersions('2.0.0', '10.0.0'), -1);
+assert.equal(extension.__test.compareExtensionVersions('1.0.0-beta', '1.0.0'), -1);
+assert.equal(extension.__test.compareExtensionVersions('1.0.0', '1.0.0-beta'), 1);
+
+// Companion VSIX candidate paths: dist (publisher-prefixed) first, then the
+// plain vsce name next to the extension, then the repository root; both file
+// names are accepted in every location.
+assert.equal(typeof extension.__test.buildHostControlVsixCandidatePaths, 'function');
+assert.deepEqual(
+    extension.__test.buildHostControlVsixCandidatePaths('/ws', '/sibling/extensions/dev-container-host-control', '1.2.3'),
+    [
+        path.join('/ws', '.devcontainer', 'dist', 'karolis-mauragas.dev-container-host-control-1.2.3.vsix'),
+        path.join('/ws', '.devcontainer', 'dist', 'dev-container-host-control-1.2.3.vsix'),
+        path.join('/sibling/extensions/dev-container-host-control', 'dev-container-host-control-1.2.3.vsix'),
+        path.join('/sibling/extensions/dev-container-host-control', 'karolis-mauragas.dev-container-host-control-1.2.3.vsix'),
+        path.join('/sibling', 'dev-container-host-control-1.2.3.vsix'),
+        path.join('/sibling', 'karolis-mauragas.dev-container-host-control-1.2.3.vsix'),
+    ],
+);
+
+// Endpoint probe allowlist: workspace-controlled addresses must not be able
+// to target cloud metadata/link-local hosts or carry credentials.
+assert.equal(typeof extension.__test.isEndpointProbeAllowed, 'function');
+assert.equal(extension.__test.isEndpointProbeAllowed('http://localhost:15077'), true);
+assert.equal(extension.__test.isEndpointProbeAllowed('https://example.trycloudflare.com/health'), true);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://169.254.169.254/latest/meta-data/'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://metadata.google.internal/computeMetadata/v1/'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://[fe80::1]:5037/'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://user:pass@localhost:5258/health'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed('ftp://localhost:5258/health'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed(''), false);
+assert.equal(extension.__test.isEndpointProbeAllowed(undefined), false);
+
+// Packaging: the VSIX must ship only runtime files, never tests/mocks.
+const workspacePackage = require('../package.json');
+assert.ok(workspacePackage.files.includes('CHANGELOG.md'));
+assert.ok(!workspacePackage.files.some((filePattern) => filePattern.startsWith('test')));
+
 const debugEntryMetadata = extension.__test.createDebugEntryMetadata({
   name: ' Smoke Entry ',
   type: 'coreclr',
@@ -281,6 +326,48 @@ assert.equal(typeof extension.__test.execFileAsync, 'function');
     process.exitCode = 1;
 });
 
+// Privacy: browser-tab snapshots persist only tabs matching the tracked
+// dashboard/web targets — unrelated editor tabs must not be written out.
+(async () => {
+    assert.equal(typeof extension.__test.createBrowserTabStateDocument, 'function');
+
+    const makeTab = (label, uri) => {
+        const input = new vscodeMock.TabInputText();
+        input.uri = { toString: () => uri };
+        return { label, input, isActive: true, isDirty: false, isPinned: false, isPreview: false };
+    };
+
+    const previousTabGroupsAll = vscodeMock.window.tabGroups.all;
+    const temporaryWorkspacePath = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-vscode-control-tabs-'));
+
+    try {
+        vscodeMock.window.tabGroups.all = [{
+            viewColumn: 1,
+            isActive: true,
+            tabs: [
+                makeTab('Dashboard', 'http://localhost:15077/'),
+                makeTab('Secret.cs', 'file:///workspaces/secret.cs'),
+                makeTab('Workspace Web', 'http://localhost:5258/'),
+            ],
+        }];
+
+        const document = await extension.__test.createBrowserTabStateDocument(temporaryWorkspacePath, 'test');
+        assert.equal(document.dashboardTabIsOpen, true);
+        assert.equal(document.webTabIsOpen, true);
+        assert.deepEqual(
+            document.tabs.map((tab) => tab.label),
+            ['Dashboard', 'Workspace Web'],
+            'only dashboard/web-matched tabs may be persisted',
+        );
+    } finally {
+        vscodeMock.window.tabGroups.all = previousTabGroupsAll;
+        fs.rmSync(temporaryWorkspacePath, { recursive: true, force: true });
+    }
+})().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+});
+
 // Visible debug entry discovery: hidden entries are filtered, duplicates are
 // reported, and ordering honors presentation order (with platform overrides).
 (async () => {
@@ -338,6 +425,44 @@ assert.equal(typeof extension.__test.execFileAsync, 'function');
             extension.__test.getVisibleDebugConfigurationDocument('Missing Entry'),
             undefined,
         );
+
+        // Companion VSIX resolution: `vsce package` writes the plain
+        // <name>-<version>.vsix name next to the extension, while a consuming
+        // lifecycle may copy a publisher-prefixed name into .devcontainer/dist.
+        // Both must be found, with the dist copy taking precedence.
+        assert.equal(typeof extension.__test.getHostControlExtensionSourceMetadata, 'function');
+
+        const companionFixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-control-companion-'));
+
+        try {
+            const consumingWorkspacePath = path.join(companionFixtureRoot, 'consuming');
+            const siblingExtensionPath = path.join(companionFixtureRoot, 'vscode-extensions', 'extensions', 'dev-container-host-control');
+            fs.mkdirSync(consumingWorkspacePath, { recursive: true });
+            fs.mkdirSync(siblingExtensionPath, { recursive: true });
+            fs.writeFileSync(path.join(siblingExtensionPath, 'package.json'), JSON.stringify({ version: '9.9.9' }));
+            const plainVsixPath = path.join(siblingExtensionPath, 'dev-container-host-control-9.9.9.vsix');
+            fs.writeFileSync(plainVsixPath, 'fake vsix');
+
+            vscodeMock.workspace.workspaceFolders = [
+                { name: 'Consuming', index: 0, uri: { fsPath: consumingWorkspacePath } },
+            ];
+
+            const siblingMetadata = await extension.__test.getHostControlExtensionSourceMetadata(outputChannel);
+            assert.equal(siblingMetadata.version, '9.9.9');
+            assert.equal(siblingMetadata.vsixExists, true);
+            assert.equal(siblingMetadata.vsixPath, plainVsixPath);
+
+            const distDirectoryPath = path.join(consumingWorkspacePath, '.devcontainer', 'dist');
+            fs.mkdirSync(distDirectoryPath, { recursive: true });
+            const prefixedDistVsixPath = path.join(distDirectoryPath, 'karolis-mauragas.dev-container-host-control-9.9.9.vsix');
+            fs.writeFileSync(prefixedDistVsixPath, 'fake vsix');
+
+            const distMetadata = await extension.__test.getHostControlExtensionSourceMetadata(outputChannel);
+            assert.equal(distMetadata.vsixExists, true);
+            assert.equal(distMetadata.vsixPath, prefixedDistVsixPath);
+        } finally {
+            fs.rmSync(companionFixtureRoot, { recursive: true, force: true });
+        }
     } finally {
         vscodeMock.workspace.workspaceFolders = previousWorkspaceFolders;
         vscodeMock.workspace.getConfiguration = previousGetConfiguration;

@@ -113,6 +113,7 @@ function queueWarningMessageSelection(selection) {
 
 module.exports = {
   workspace: {
+    isTrusted: true,
     get workspaceFolders() {
       return workspaceFolders;
     },

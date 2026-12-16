@@ -29,6 +29,63 @@ const createAndroidEmulatorToolName = 'create_android_emulator';
 
 const androidSdkPathSettingName = 'devContainerHostControl.androidSdkPath';
 const adbPathSettingName = 'devContainerHostControl.adbPath';
+const adbExposeToLocalNetworkSettingName = 'devContainerHostControl.adb.exposeToLocalNetwork';
+
+// androidSdkPath/adbPath name executables that run on the host, so they are
+// machine-scoped in package.json (user settings only) and must never be
+// taken from workspace/folder settings. This helper also guards against
+// non-string values, which would otherwise crash activation on .trim().
+function getConfiguredStringSetting(settingName, outputChannel) {
+    const configuredValue = vscode.workspace.getConfiguration().get(settingName, '');
+
+    if (typeof configuredValue !== 'string') {
+        outputChannel?.appendLine(`Ignoring non-string value for ${settingName}; using the default.`);
+        return '';
+    }
+
+    return configuredValue.trim();
+}
+
+function shouldExposeAdbServerToLocalNetwork() {
+    // Only an explicit false disables the '-a' (all-interfaces) adb bind;
+    // anything else keeps the dev-container-reachable default.
+    return vscode.workspace.getConfiguration().get(adbExposeToLocalNetworkSettingName, true) !== false;
+}
+
+function assertTrustedWorkspaceForWorkspaceWork(operation) {
+    if (!vscode.workspace.isTrusted) {
+        throw new Error(`Trust the workspace before ${operation} with Dev Container Host Control.`);
+    }
+}
+
+// AVD names are passed as a spawn argument array (never a shell), so the
+// security-relevant rule is rejecting leading-dash flag injection and path
+// separators, while still allowing the spaces/underscores avdmanager names
+// legitimately contain.
+const avdNamePattern = /^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$/;
+
+function isValidAvdName(value) {
+    return typeof value === 'string' && avdNamePattern.test(value.trim())
+        && !value.trim().includes('/')
+        && !value.trim().includes('\\');
+}
+
+function isValidSystemImage(value) {
+    return typeof value === 'string'
+        && /^system-images;[A-Za-z0-9._+-]+;[A-Za-z0-9._+-]+;[A-Za-z0-9._+-]+$/.test(value.trim());
+}
+
+function isValidBaseReference(value) {
+    if (typeof value !== 'string') {
+        return false;
+    }
+
+    const trimmedValue = value.trim();
+    return trimmedValue.length > 0
+        && !trimmedValue.startsWith('-')
+        && !trimmedValue.includes('..')
+        && !/[\s~^:?*[\]\\]/.test(trimmedValue);
+}
 
 // ── Timing ─────────────────────────────────────────────────────────────────
 
@@ -82,7 +139,7 @@ const commonAndroidSdkPaths = {
 // ── SDK / binary discovery ─────────────────────────────────────────────────
 
 function discoverAndroidSdkRoot(outputChannel) {
-    const configuredPath = vscode.workspace.getConfiguration().get(androidSdkPathSettingName, '').trim();
+    const configuredPath = getConfiguredStringSetting(androidSdkPathSettingName, outputChannel);
 
     if (configuredPath.length > 0) {
         outputChannel.appendLine(`Using configured Android SDK path: ${configuredPath}`);
@@ -113,7 +170,7 @@ function discoverAndroidSdkRoot(outputChannel) {
 }
 
 function discoverAdbPath(sdkRoot, outputChannel) {
-    const configuredPath = vscode.workspace.getConfiguration().get(adbPathSettingName, '').trim();
+    const configuredPath = getConfiguredStringSetting(adbPathSettingName, outputChannel);
 
     if (configuredPath.length > 0) {
         outputChannel.appendLine(`Using configured adb path: ${configuredPath}`);
@@ -231,6 +288,30 @@ function normalizeCommandForExecution(commandPath, commandArguments = []) {
     };
 }
 
+function killChildProcessTreeLocal(child) {
+    if (!child?.pid) {
+        return Promise.resolve();
+    }
+
+    if (process.platform === 'win32') {
+        return new Promise((resolve) => {
+            childProcess.execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], () => resolve());
+        });
+    }
+
+    try {
+        process.kill(-child.pid, 'SIGKILL');
+    } catch {
+        // The process group already exited; nothing to clean up.
+    }
+
+    return Promise.resolve();
+}
+
+// Spawn-based (not execFile) so timeouts/output-cap overflow can kill the
+// whole process tree — e.g. a .bat shim's java child — instead of only the
+// direct child. Arguments are always passed as an array (never a shell),
+// including through the Windows cmd.exe normalization above.
 function execCommand(
     commandPath,
     commandArguments,
@@ -245,38 +326,111 @@ function execCommand(
 
         outputChannel.appendLine(`Running: ${formattedCommand}`);
 
-        childProcess.execFile(
+        let standardOutput = '';
+        let standardError = '';
+        let timedOut = false;
+        let maximumOutputExceeded = false;
+        let spawnFailure = null;
+        let childHasExited = false;
+
+        const child = childProcess.spawn(
             normalizedCommand.executablePath,
             normalizedCommand.executableArguments,
             {
-                timeout: timeoutMilliseconds,
-                maxBuffer: maxBufferBytes,
                 cwd: executionOptions.cwd,
                 windowsHide: true,
+                detached: process.platform !== 'win32',
+                stdio: ['ignore', 'pipe', 'pipe'],
             },
-            (error, stdout, stderr) => {
-                if (stderr && stderr.trim().length > 0) {
-                    outputChannel.appendLine(`stderr: ${stderr.trim()}`);
-                }
+        );
 
-                if (error) {
-                    reject(new Error(`Command '${formattedCommand}' failed: ${error.message}`));
-                    return;
-                }
+        const appendOutput = (isStandardError, chunk) => {
+            if (maximumOutputExceeded) {
+                return;
+            }
 
-                resolve(stdout ?? '');
-            });
+            if (isStandardError) {
+                standardError += chunk;
+            } else {
+                standardOutput += chunk;
+            }
+
+            if (standardOutput.length + standardError.length > maxBufferBytes) {
+                maximumOutputExceeded = true;
+                if (!childHasExited) {
+                    void killChildProcessTreeLocal(child);
+                }
+            }
+        };
+
+        child.stdout?.setEncoding('utf8');
+        child.stderr?.setEncoding('utf8');
+        child.stdout?.on('data', (chunk) => appendOutput(false, chunk));
+        child.stderr?.on('data', (chunk) => appendOutput(true, chunk));
+        child.on('error', (error) => {
+            spawnFailure = error;
+        });
+
+        const timeoutTimer = setTimeout(() => {
+            timedOut = true;
+            if (!childHasExited) {
+                void killChildProcessTreeLocal(child);
+            }
+        }, timeoutMilliseconds);
+
+        child.on('close', async (exitCode, signal) => {
+            childHasExited = true;
+            clearTimeout(timeoutTimer);
+
+            if (standardError.trim().length > 0) {
+                outputChannel.appendLine(`stderr: ${standardError.trim()}`);
+            }
+
+            if (exitCode === 0 && !signal && !spawnFailure && !maximumOutputExceeded) {
+                resolve(standardOutput ?? '');
+                return;
+            }
+
+            if (child.pid && exitCode === null) {
+                await killChildProcessTreeLocal(child);
+            }
+
+            const reason = spawnFailure?.message
+                ?? (maximumOutputExceeded
+                    ? `stdout/stderr exceeded the maximum output length of ${maxBufferBytes} bytes`
+                    : signal
+                        ? `terminated by signal ${signal}`
+                        : `exited with code ${exitCode}`);
+            const timedOutNote = timedOut ? ` (timed out after ${timeoutMilliseconds} ms)` : '';
+            reject(new Error(`Command '${formattedCommand}' failed${timedOutNote}: ${reason}`));
+        });
     });
 }
 
-async function ensureAdbServerIsReachableFromDevContainer(adbPath, outputChannel) {
-    outputChannel.appendLine(`Restarting adb server with '-a' so dev containers can reach port ${adbServerPortForDevContainer}.`);
+let adbAllInterfacesWarningHasBeenShown = false;
 
+async function ensureAdbServerIsReachableFromDevContainer(adbPath, outputChannel) {
     try {
         await execCommand(adbPath, ['kill-server'], outputChannel);
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         outputChannel.appendLine(`Ignoring adb kill-server failure while reconfiguring host adb: ${message}`);
+    }
+
+    if (!shouldExposeAdbServerToLocalNetwork()) {
+        outputChannel.appendLine(`Starting adb server bound to localhost only (${adbExposeToLocalNetworkSettingName} is false); a dev container on another host may not be able to reach port ${adbServerPortForDevContainer}.`);
+        await execCommand(adbPath, ['start-server'], outputChannel);
+        return;
+    }
+
+    // SECURITY: `adb -a` binds the adb server to all interfaces so a dev
+    // container can reach it, which also exposes adb (shell/install) to
+    // every device on the local network. Warn once per activation.
+    outputChannel.appendLine(`Restarting adb server with '-a' so dev containers can reach port ${adbServerPortForDevContainer}. WARNING: this exposes the host adb server to the local network; set ${adbExposeToLocalNetworkSettingName} to false to bind localhost only.`);
+
+    if (!adbAllInterfacesWarningHasBeenShown) {
+        adbAllInterfacesWarningHasBeenShown = true;
+        void vscode.window.showWarningMessage(`Dev Container Host Control restarted the host adb server with '-a', exposing adb on port ${adbServerPortForDevContainer} to the local network so a dev container can reach it. Set ${adbExposeToLocalNetworkSettingName} to false in user settings to bind localhost only.`);
     }
 
     await execCommand(adbPath, ['-a', 'start-server'], outputChannel);
@@ -920,7 +1074,7 @@ async function promptForNewBranchDetails(repositoryRootPath, outputChannel) {
             title: 'Create Dev Container Worktree - Base Ref',
             prompt: 'Enter the base ref, tag, or commit for the new branch.',
             placeHolder: 'origin/main',
-            validateInput: (value) => value.trim().length === 0 ? 'Base ref cannot be empty.' : undefined,
+            validateInput: (value) => isValidBaseReference(value) ? undefined : 'Enter a valid base ref (branch, tag, or commit) without spaces or leading dashes.',
         });
 
         if (!manualBaseReference) {
@@ -1009,6 +1163,11 @@ async function promptForWorktreeBranchDetails(repositoryRootPath, worktreeRecord
 }
 
 async function createHostWorktree(repositoryRootPath, branchDetails, targetPath, outputChannel) {
+    if (typeof branchDetails?.branchName !== 'string' || branchDetails.branchName.trim().startsWith('-')
+        || (branchDetails.mode !== 'existing' && !isValidBaseReference(branchDetails.baseReference))) {
+        throw new Error('Refusing to create a worktree with an invalid branch name or base reference.');
+    }
+
     const resolvedTargetPath = path.resolve(targetPath);
     const commandArguments = branchDetails.mode === 'existing'
         ? ['worktree', 'add', resolvedTargetPath, branchDetails.branchName]
@@ -1174,6 +1333,7 @@ function getDevContainerWorkspaceLaneItems(includeCurrentCheckout = true) {
 
 async function handleOpenDevContainerWorkspace(outputChannel, options = {}) {
     try {
+        assertTrustedWorkspaceForWorkspaceWork('creating/selecting dev-container worktrees');
         const workspaceFolder = requireLocalFileWorkspaceFolder();
         const repositoryRootPath = await getGitRepositoryRootPath(workspaceFolder.uri.fsPath, outputChannel);
         requireDevContainerCheckout(repositoryRootPath);
@@ -1556,7 +1716,27 @@ async function pollUntilEmulatorBooted(adbPath, avdName, outputChannel, existing
     return undefined;
 }
 
+// Spawn detached so VS Code does not wait for the emulator process to exit.
+// Callers must validate avdName with isValidAvdName before reaching here.
+function spawnEmulatorDetached(emulatorPath, avdName, outputChannel) {
+    const emulatorProcess = childProcess.spawn(emulatorPath, ['-avd', avdName], {
+        detached: true,
+        stdio: 'ignore',
+    });
+    const spawnFailureTracker = trackEmulatorSpawnFailure(emulatorProcess, emulatorPath, outputChannel);
+    emulatorProcess.unref();
+
+    return { emulatorProcess, spawnFailureTracker };
+}
+
 async function handleStartEmulatorByName(outputChannel, androidState, avdName) {
+    if (!isValidAvdName(avdName)) {
+        const message = `Cannot start emulator: '${avdName}' is not a valid AVD name.`;
+        void vscode.window.showErrorMessage(message);
+        outputChannel.appendLine(message);
+        return;
+    }
+
     const emulatorPath = discoverEmulatorPath(androidState.sdkRoot, outputChannel);
 
     if (!emulatorPath) {
@@ -1570,13 +1750,7 @@ async function handleStartEmulatorByName(outputChannel, androidState, avdName) {
 
     outputChannel.appendLine(`Starting emulator AVD '${avdName}' using: ${emulatorPath}`);
 
-    // Spawn detached so VS Code does not wait for the emulator process to exit.
-    const emulatorProcess = childProcess.spawn(emulatorPath, ['-avd', avdName], {
-        detached: true,
-        stdio: 'ignore',
-    });
-    const spawnFailureTracker = trackEmulatorSpawnFailure(emulatorProcess, emulatorPath, outputChannel);
-    emulatorProcess.unref();
+    const { spawnFailureTracker } = spawnEmulatorDetached(emulatorPath, avdName, outputChannel);
 
     await vscode.window.withProgress(
         {
@@ -1855,7 +2029,9 @@ async function promptForAvdName() {
         title: 'Create Android Emulator — Step 1 of 2: Name',
         prompt: 'Enter a name for the new Android Virtual Device',
         placeHolder: 'e.g. Pixel_9_API36',
-        validateInput: (value) => value.trim().length === 0 ? 'Name cannot be empty.' : undefined,
+        validateInput: (value) => isValidAvdName(value)
+            ? undefined
+            : 'Name must start with a letter or digit and contain only letters, digits, spaces, dots, underscores, hyphens, or plus signs.',
     });
 }
 
@@ -1922,7 +2098,7 @@ async function promptForFallbackSystemImage() {
         title: 'Create Android Emulator — System Image',
         prompt: 'Enter the full system image package path',
         placeHolder: 'e.g. system-images;android-36;google_apis_playstore;x86_64',
-        validateInput: (value) => value.trim().startsWith('system-images;') ? undefined : 'Must start with system-images; — e.g. system-images;android-36;google_apis_playstore;x86_64',
+        validateInput: (value) => isValidSystemImage(value) ? undefined : 'Must match system-images;<abi>;<tag>;<arch> — e.g. system-images;android-36;google_apis_playstore;x86_64',
     });
 
     return manualEntry ? manualEntry.trim() : undefined;
@@ -1994,6 +2170,12 @@ async function handleCreateEmulator(outputChannel, androidState) {
     }
 
     const trimmedAvdName = avdName.trim();
+
+    if (!isValidAvdName(trimmedAvdName) || !isValidSystemImage(systemImage)) {
+        void vscode.window.showErrorMessage('Invalid AVD name or system image. Refusing to create the emulator.');
+        return;
+    }
+
     const shouldCreateAvd = await confirmCreateAvd(trimmedAvdName, systemImage);
 
     if (!shouldCreateAvd) {
@@ -2023,6 +2205,8 @@ async function handleRefreshAndroidStatus(outputChannel, androidState) {
 }
 
 async function handleInstallBuiltAndroidApp(outputChannel, androidState) {
+    assertTrustedWorkspaceForWorkspaceWork('installing the built Android app');
+
     const buildMetadata = await readAndroidBuildMetadata(outputChannel);
     const apkUri = getWorkspaceUriFromRelativePath(buildMetadata.apkRelativePath);
 
@@ -2046,15 +2230,22 @@ async function handleInstallBuiltAndroidApp(outputChannel, androidState) {
         throw new Error('No connected Android device or emulator is available on the host for APK installation.');
     }
 
-    const temporaryApkFilePath = path.join(
-        os.tmpdir(),
-        `${sanitizeTemporaryFileNameSegment(buildMetadata.applicationId)}-${Date.now()}.apk`,
-    );
-
-    outputChannel.appendLine(`Copying APK to host-temporary file ${temporaryApkFilePath}`);
+    // Private temp directory (mkdtemp = unpredictable name, 0700) instead of
+    // a predictable name in the shared tmpdir, which another local user
+    // could pre-plant as a symlink. The APK itself is written 0600.
+    let temporaryApkDirectoryPath;
+    let temporaryApkFilePath;
 
     try {
-        await fs.writeFile(temporaryApkFilePath, Buffer.from(apkFileContents));
+        temporaryApkDirectoryPath = await fs.mkdtemp(path.join(os.tmpdir(), 'dev-container-host-control-apk-'));
+        temporaryApkFilePath = path.join(
+            temporaryApkDirectoryPath,
+            `${sanitizeTemporaryFileNameSegment(buildMetadata.applicationId)}.apk`,
+        );
+
+        outputChannel.appendLine(`Copying APK to host-temporary file ${temporaryApkFilePath}`);
+
+        await fs.writeFile(temporaryApkFilePath, Buffer.from(apkFileContents), { mode: 0o600 });
 
         await vscode.window.withProgress(
             {
@@ -2123,16 +2314,28 @@ async function handleInstallBuiltAndroidApp(outputChannel, androidState) {
 
         void vscode.window.showInformationMessage(`Installed and launched '${buildMetadata.applicationId}' on ${installTarget.serialNumber}.`);
     } finally {
-        try {
-            await fs.unlink(temporaryApkFilePath);
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            outputChannel.appendLine(`Could not remove temporary APK '${temporaryApkFilePath}': ${message}`);
+        if (temporaryApkFilePath) {
+            try {
+                await fs.unlink(temporaryApkFilePath);
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                outputChannel.appendLine(`Could not remove temporary APK '${temporaryApkFilePath}': ${message}`);
+            }
+        }
+
+        if (temporaryApkDirectoryPath) {
+            try {
+                await fs.rmdir(temporaryApkDirectoryPath);
+            } catch {
+                // Directory may already be gone; cleanup is best-effort.
+            }
         }
     }
 }
 
 async function handleCaptureAndroidAppLogs(outputChannel, androidState) {
+    assertTrustedWorkspaceForWorkspaceWork('capturing Android app logs');
+
     const buildMetadata = await readAndroidBuildMetadata(outputChannel);
     const devicesResult = await getConnectedDevices(androidState.adbPath, outputChannel);
     const logCaptureTarget = choosePreferredInstallTarget(devicesResult.devices);
@@ -2154,6 +2357,10 @@ async function handleCaptureAndroidAppLogs(outputChannel, androidState) {
         `CapturedAtUtc: ${new Date().toISOString()}`,
         `DeviceSerial: ${logCaptureTarget.serialNumber}`,
         `ApplicationId: ${buildMetadata.applicationId}`,
+        '',
+        'NOTE: the full logcat snapshot below may contain sensitive data',
+        '(tokens, personal data, other apps\' logs). Treat this file as',
+        'sensitive: do not commit it or share it unredacted.',
         '',
         '## Filtered highlights',
         filteredLogLines.length > 0 ? filteredLogLines.join('\n') : '(No filtered log lines matched the current application heuristics.)',
@@ -2290,6 +2497,17 @@ class StartAndroidEmulatorTool {
             throw new Error('avdName is required and must be a non-empty string.');
         }
 
+        if (!isValidAvdName(avdName)) {
+            const errorMessage = `avdName '${avdName}' is not a valid AVD name. Use list_android_avd_emulators to get an existing AVD name.`;
+            return createLanguageModelJsonResult(errorMessage, {
+                kind: 'android-emulator-start',
+                toolName: startAndroidEmulatorToolName,
+                avdName,
+                success: false,
+                error: errorMessage,
+            });
+        }
+
         const androidState = this.getAndroidState();
         const emulatorPath = discoverEmulatorPath(androidState.sdkRoot, this.outputChannel);
 
@@ -2304,16 +2522,27 @@ class StartAndroidEmulatorTool {
             });
         }
 
+        // Fail fast on a mistyped name instead of spawning the emulator and
+        // polling adb for the full startup timeout. Skipped when the AVD
+        // list itself could not be read (the spawn/poll path reports that).
+        const avdsResult = await getAvailableAvds(androidState.sdkRoot, this.outputChannel);
+
+        if (avdsResult.success && !avdsResult.avds.some((avd) => avd.name === avdName)) {
+            const errorMessage = `AVD '${avdName}' does not exist. Use list_android_avd_emulators to list available AVDs.`;
+            return createLanguageModelJsonResult(errorMessage, {
+                kind: 'android-emulator-start',
+                toolName: startAndroidEmulatorToolName,
+                avdName,
+                success: false,
+                error: errorMessage,
+            });
+        }
+
         this.outputChannel.appendLine(`Starting emulator AVD '${avdName}' detached.`);
 
         const existingEmulatorSerialNumbers = await getConnectedEmulatorSerialNumbers(androidState.adbPath, this.outputChannel);
 
-        const emulatorProcess = childProcess.spawn(emulatorPath, ['-avd', avdName], {
-            detached: true,
-            stdio: 'ignore',
-        });
-        const spawnFailureTracker = trackEmulatorSpawnFailure(emulatorProcess, emulatorPath, this.outputChannel);
-        emulatorProcess.unref();
+        const { spawnFailureTracker } = spawnEmulatorDetached(emulatorPath, avdName, this.outputChannel);
 
         const bootedDevice = await pollUntilEmulatorBooted(
             androidState.adbPath,
@@ -2357,9 +2586,11 @@ class CreateAndroidEmulatorTool {
         const avdName = options?.input?.avdName ?? '(unknown)';
         const systemImage = options?.input?.systemImage ?? '(unknown)';
         const confirmationMessage = new vscode.MarkdownString(`Create a new Android Virtual Device:`);
-        confirmationMessage.appendMarkdown(`\n- **Name**: \`${avdName}\``);
-        confirmationMessage.appendMarkdown(`\n- **System image**: \`${systemImage}\``);
-        confirmationMessage.appendMarkdown('\n\nThis runs `avdmanager create avd` on the host machine.');
+        confirmationMessage.appendMarkdown('\n\n**Name**:');
+        confirmationMessage.appendCodeblock(String(avdName), 'text');
+        confirmationMessage.appendMarkdown('\n**System image**:');
+        confirmationMessage.appendCodeblock(String(systemImage), 'text');
+        confirmationMessage.appendMarkdown('\nThis runs `avdmanager create avd` on the host machine.');
 
         return {
             invocationMessage: `Creating Android emulator '${avdName}'`,
@@ -2380,6 +2611,18 @@ class CreateAndroidEmulatorTool {
 
         if (!systemImage) {
             throw new Error('systemImage is required and must be a non-empty string such as system-images;android-36;google_apis_playstore;x86_64.');
+        }
+
+        if (!isValidAvdName(avdName) || !isValidSystemImage(systemImage)) {
+            const errorMessage = 'avdName or systemImage is invalid. avdName must start with a letter or digit; systemImage must match system-images;<abi>;<tag>;<arch>.';
+            return createLanguageModelJsonResult(errorMessage, {
+                kind: 'android-emulator-create',
+                toolName: createAndroidEmulatorToolName,
+                avdName,
+                systemImage,
+                success: false,
+                error: errorMessage,
+            });
         }
 
         const androidState = this.getAndroidState();
@@ -2524,7 +2767,12 @@ function activate(context) {
     context.subscriptions.push({ dispose: () => clearTimeout(startupRefreshTimeout) });
 
     // Auto-refresh device list every 10 seconds so the tree and status bar stay current.
+    // If adb is unavailable (e.g. no Android SDK installed), repeated failures
+    // would just spam the output channel and spawn a failing process forever:
+    // stop polling after a few consecutive failures and point at the manual
+    // Refresh Android Status command, which still works on demand.
     let isBackgroundRefreshInProgress = false;
+    let consecutiveBackgroundRefreshFailures = 0;
     const deviceRefreshInterval = setInterval(async () => {
         if (isBackgroundRefreshInProgress) {
             return;
@@ -2536,9 +2784,16 @@ function activate(context) {
             const result = await getConnectedDevices(androidState.adbPath, outputChannel);
             androidState.treeProvider.updateDevices(result.devices);
             updateStatusBar(androidState.statusBarItem, result.devices);
+            consecutiveBackgroundRefreshFailures = 0;
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            outputChannel.appendLine(`Background device refresh failed: ${message}`);
+            consecutiveBackgroundRefreshFailures += 1;
+            outputChannel.appendLine(`Background device refresh failed (${consecutiveBackgroundRefreshFailures}): ${message}`);
+
+            if (consecutiveBackgroundRefreshFailures >= 3) {
+                clearInterval(deviceRefreshInterval);
+                outputChannel.appendLine('Stopping background Android device refresh after repeated failures (adb may not be installed). Run the Refresh Android Status command to retry.');
+            }
         } finally {
             isBackgroundRefreshInProgress = false;
         }
@@ -2572,5 +2827,11 @@ module.exports = {
         requireDevContainerCheckout,
         resolveTargetWorktreePathInput,
         sanitizeBranchNameForPathSegment,
+        execCommand,
+        getConfiguredStringSetting,
+        isValidAvdName,
+        isValidBaseReference,
+        isValidSystemImage,
+        shouldExposeAdbServerToLocalNetwork,
     },
 };

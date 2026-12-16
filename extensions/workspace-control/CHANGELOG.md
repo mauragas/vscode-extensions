@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.2.0
+All notable changes to this project will be documented in this file.
+
+## [0.2.1] - 2026-12-16
+
+- Hardened host-companion auto-install: automatic installs now require user confirmation, never downgrade the installed companion (real version comparison instead of string equality), and fail with packaging guidance when the VSIX is missing. The explicit `install: Android Host Control companion` task remains the consent for a forced reinstall.
+- Resolve the host companion VSIX next to the manifest that supplied its version (consuming repo `.devcontainer/dist/`, the companion extension folder, or the vscode-extensions repo root) instead of assuming `.devcontainer/dist/` when the manifest comes from a sibling `vscode-extensions` checkout.
+- Gate host-routed Android workflows (emulator start, built-app install, log capture, companion install) on workspace trust.
+- Block endpoint probes against link-local/cloud-metadata addresses and URLs with credentials, cap fetched endpoint bodies at 1 MiB, and skip network probes entirely for untrusted workspaces.
+- Privacy: persist only browser tabs matching the tracked dashboard/web targets in `browser-tabs.json` instead of every open editor tab.
+- Packaging: ship only `extension.js`, `README.md`, `CHANGELOG.md`, `LICENSE`, and `media/icon.png` in the VSIX; added keywords/homepage/bugs metadata and a distinct icon.
+
+## [0.2.0]
 
 - Initial release in this extensions repository as `karolis-mauragas.workspace-control`.
 - Coordinates MCP autostart, integrated browser tab tracking, and full-stack debug launches inside dev containers.

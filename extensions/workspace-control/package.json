@@ -2,9 +2,44 @@
   "name": "workspace-control",
   "displayName": "Workspace Control",
   "description": "Coordinates MCP autostart, integrated browser tab tracking, and full-stack debug launches for a VS Code workspace.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "karolis-mauragas",
+  "author": "Karolis Mauragas",
   "license": "MIT",
+  "pricing": "Free",
+  "galleryBanner": {
+    "color": "#0D7377",
+    "theme": "dark"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Limited in Restricted Mode: MCP autostart, auto-launch, browser-tab tracking, debug launches, and Android host workflows require a trusted workspace. Read-only status inspection remains available.",
+      "restrictedConfigurations": [
+        "workspaceControl.autoLaunch.fullStackOnStartup",
+        "workspaceControl.mcpAutostart.servers"
+      ]
+    },
+    "virtualWorkspaces": false
+  },
+  "homepage": "https://github.com/mauragas/vscode-extensions/tree/main/extensions/workspace-control",
+  "bugs": {
+    "url": "https://github.com/mauragas/vscode-extensions/issues"
+  },
+  "keywords": [
+    "dev-container",
+    "debug",
+    "mcp",
+    "workspace",
+    "android"
+  ],
+  "files": [
+    "extension.js",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md",
+    "media/icon.png"
+  ],
   "engines": {
     "vscode": "^1.111.0"
   },
@@ -24,7 +59,7 @@
   "scripts": {
     "lint": "node --check extension.js && node --check test/extension-smoke-test.js && node --check test/mocks/vscode.js",
     "test": "NODE_PATH=./test/mocks node test/extension-smoke-test.js",
-    "package": "npx -y --ignore-engines -p node@22 -p @vscode/vsce@4.1.1 vsce package"
+    "package": "npx -y --ignore-engines -p node@22.14.0 -p @vscode/vsce@4.1.1 vsce package"
   },
   "contributes": {
     "commands": [
