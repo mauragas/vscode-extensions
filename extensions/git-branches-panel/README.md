@@ -33,7 +33,7 @@ section opens first, while Remote, Stash, Worktree, Hooks, and Tags stay collaps
 - 🧩 **Per-section visibility** — show or hide Local, Remote, Remotes, Stash, Worktree, Hooks, and Tags independently from settings; the dedicated Remotes section now starts hidden by default
 - 🧺 **Stash section** — stashes are shown between remote branches and tags so parked work stays close at hand
 - 🪵 **Worktree section** — worktrees are shown under stashes so additional checkouts are easy to find and maintain, including prune, lock, unlock, ref-copy, and terminal actions
-- 🪝 **Hooks section** — appears only when the repository has configured Git hooks, showing local `.git/hooks` scripts and any shared hooks from `core.hooksPath` with active/disabled state
+- 🪝 **Hooks section** — always shown (unless hidden via `gitBranchesPanel.sections.hooks.visible`), showing local `.git/hooks` scripts and any shared hooks from `core.hooksPath` with active/disabled state; empty when the repository has no configured hooks
 - 🏷️ **Release-friendly tag workflows** — create lightweight, annotated, or signed annotated tags; optionally push the new tag immediately; push a single tag later; delete a remote tag; compare a tag with the current branch; inspect tag metadata; and copy the peeled target SHA
 - 📁 **Folders first** — folders are listed before branch leaves inside each section
 - ⚡ **Faster first paint** — the tree loads Local branches first so the view opens quickly in larger repositories
@@ -213,7 +213,7 @@ For the Tags and Worktree section shortcuts, the extension uses the currently ch
 - Hover a specific **hook** item to reveal **Enable Hook** or **Disable Hook**, plus **Edit Hook**.
 - Double-click a **hook** item to open **Edit Hook** directly.
 - Right-click a hook item to use the same actions from the context menu.
-- The **Hooks** section appears only when the current repository has configured local or shared hooks.
+- The **Hooks** section is always shown (unless hidden via `gitBranchesPanel.sections.hooks.visible`), even when the current repository has no configured local or shared hooks.
 - Shared hooks are read from the repository's configured `core.hooksPath`; if that path lives outside `.git/hooks`, use **Refresh** after editing those files elsewhere.
 
 ### Remote delete behavior
@@ -246,7 +246,7 @@ For the Tags and Worktree section shortcuts, the extension uses the currently ch
 | `gitBranchesPanel.sections.remotes.visible` | `false` | Show the dedicated Remotes section with per-remote fetch, URL, rename, and remove actions |
 | `gitBranchesPanel.sections.stash.visible` | `true` | Show the Stash section in the tree |
 | `gitBranchesPanel.sections.worktree.visible` | `true` | Show the Worktree section in the tree |
-| `gitBranchesPanel.sections.hooks.visible` | `true` | Show the Hooks section when the repository has configured hooks |
+| `gitBranchesPanel.sections.hooks.visible` | `true` | Show the Hooks section in the tree |
 | `gitBranchesPanel.sections.tags.visible` | `true` | Show the Tags section in the tree |
 | `gitBranchesPanel.showRemotesSection` | `false` | Deprecated compatibility alias for `gitBranchesPanel.sections.remotes.visible` |
 | `gitBranchesPanel.tags.defaultType` | `annotated` | Default tag type to preselect in the guided Create Tag flow (`lightweight`, `annotated`, or `signedAnnotated`) |
