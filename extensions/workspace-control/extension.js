@@ -473,8 +473,51 @@ function getTrackedFullStackAddresses(fullStackRuntimeStateDocument) {
     };
 }
 
-function probeEndpointReadiness(endpointAddress) {
+const maximumEndpointTextBytes = 1024 * 1024;
+
+// Endpoint addresses come from a workspace file (.vscode/.runtime-state/
+// full-stack.json), so treat them as untrusted input: only http(s) URLs
+// without credentials, and never link-local/cloud-metadata destinations —
+// a crafted runtime-state file must not turn a status check into an SSRF
+// probe against internal services.
+function isEndpointProbeAllowed(endpointAddress) {
     if (typeof endpointAddress !== 'string' || endpointAddress.trim().length === 0) {
+        return false;
+    }
+
+    try {
+        const endpointUrl = new URL(endpointAddress);
+
+        if (endpointUrl.protocol !== 'http:' && endpointUrl.protocol !== 'https:') {
+            return false;
+        }
+
+        if (endpointUrl.username.length > 0 || endpointUrl.password.length > 0) {
+            return false;
+        }
+
+        const hostname = endpointUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+
+        if (hostname.length === 0
+            || hostname === 'metadata.google.internal'
+            || hostname === 'metadata'
+            || hostname === 'instance-data'
+            || hostname.startsWith('169.254.')
+            || hostname.startsWith('fe80:')
+            || hostname.startsWith('fe9:')
+            || hostname.startsWith('fea:')
+            || hostname.startsWith('feb:')) {
+            return false;
+        }
+
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function probeEndpointReadiness(endpointAddress) {
+    if (!isEndpointProbeAllowed(endpointAddress)) {
         return Promise.resolve(false);
     }
 
@@ -531,6 +574,10 @@ async function probeWebRuntimeReadiness(webApplicationAddress) {
 }
 
 function fetchEndpointText(endpointAddress) {
+    if (!isEndpointProbeAllowed(endpointAddress)) {
+        return Promise.resolve(null);
+    }
+
     return new Promise((resolve) => {
         let readinessWasResolved = false;
 
@@ -557,7 +604,11 @@ function fetchEndpointText(endpointAddress) {
                 let responseText = '';
                 response.setEncoding('utf8');
                 response.on('data', chunk => {
-                    responseText += chunk;
+                    // Bound memory: only the first maximumEndpointTextBytes
+                    // are needed to look for the runtime asset marker.
+                    if (responseText.length < maximumEndpointTextBytes) {
+                        responseText += chunk.slice(0, maximumEndpointTextBytes - responseText.length);
+                    }
                 });
                 response.on('end', () => {
                     resolveText(responseText);
@@ -581,6 +632,20 @@ function fetchEndpointText(endpointAddress) {
 
 async function getFullStackReadinessStatus(fullStackRuntimeStateDocument) {
     const trackedFullStackAddresses = getTrackedFullStackAddresses(fullStackRuntimeStateDocument);
+
+    // Do not issue network probes for untrusted workspaces: the addresses
+    // come from a workspace file and must not be acted on before trust.
+    if (!vscode.workspace.isTrusted) {
+        return {
+            ...trackedFullStackAddresses,
+            dashboardIsReady: false,
+            webHealthIsReady: false,
+            webRuntimeIsReady: false,
+            webIsReady: false,
+            fullStackIsReady: false,
+        };
+    }
+
     const dashboardIsReady = await probeEndpointReadiness(trackedFullStackAddresses.dashboardAddress);
     const webHealthIsReady = await probeEndpointReadiness(trackedFullStackAddresses.webHealthAddress);
     const webRuntimeIsReady = await probeWebRuntimeReadiness(trackedFullStackAddresses.webApplicationAddress);
@@ -860,6 +925,12 @@ function getCurrentBrowserTabRecords(trackedBrowserTargets) {
 async function createBrowserTabStateDocument(workspaceRootPath, reason) {
     const trackedBrowserTargets = await getTrackedBrowserTargets(workspaceRootPath);
     const tabSnapshots = getCurrentTabSnapshots(trackedBrowserTargets);
+    // Privacy: only persist tabs that match the tracked dashboard/web
+    // targets. Recording every open editor tab (paths and titles) in a
+    // workspace file would leak unrelated file names if the runtime-state
+    // folder is ever committed or shared.
+    const trackedTabSnapshots = tabSnapshots.filter((tabSnapshot) =>
+        tabSnapshot.matchesDashboardTarget || tabSnapshot.matchesWebTarget);
 
     return {
         status: 'ready',
@@ -870,7 +941,7 @@ async function createBrowserTabStateDocument(workspaceRootPath, reason) {
         writtenAtUtc: new Date().toISOString(),
         dashboardTabIsOpen: tabSnapshots.some((tabSnapshot) => tabSnapshot.matchesDashboardTarget),
         webTabIsOpen: tabSnapshots.some((tabSnapshot) => tabSnapshot.matchesWebTarget),
-        tabs: tabSnapshots,
+        tabs: trackedTabSnapshots,
     };
 }
 
@@ -1381,6 +1452,110 @@ const hostControlExtensionPackageRelativePaths = [
     '.devcontainer/vscode-extensions/extensions/dev-container-host-control/package.json',
 ];
 
+function parseExtensionVersion(version) {
+    const withoutBuildMetadata = String(version ?? '').trim().split('+')[0];
+    const [core, prerelease = ''] = withoutBuildMetadata.split('-', 2);
+    const parts = core.split('.').map((part) => {
+        const numericPart = Number.parseInt(part, 10);
+        return Number.isFinite(numericPart) ? numericPart : 0;
+    });
+
+    return { parts, prerelease };
+}
+
+// Returns -1, 0, or 1 for left <, ==, > right. Handles the dotted numeric
+// versions used by these extensions, with a release ranking above any
+// prerelease of the same core version.
+function compareExtensionVersions(leftVersion, rightVersion) {
+    const left = parseExtensionVersion(leftVersion);
+    const right = parseExtensionVersion(rightVersion);
+    const partCount = Math.max(left.parts.length, right.parts.length);
+
+    for (let index = 0; index < partCount; index += 1) {
+        const leftPart = left.parts[index] ?? 0;
+        const rightPart = right.parts[index] ?? 0;
+
+        if (leftPart !== rightPart) {
+            return leftPart < rightPart ? -1 : 1;
+        }
+    }
+
+    if (left.prerelease === right.prerelease) {
+        return 0;
+    }
+
+    if (left.prerelease.length === 0) {
+        return 1;
+    }
+
+    if (right.prerelease.length === 0) {
+        return -1;
+    }
+
+    return left.prerelease < right.prerelease ? -1 : 1;
+}
+
+async function pathExistsOnDisk(candidatePath) {
+    try {
+        await fs.access(candidatePath);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+// Read and validate the companion version from one candidate manifest.
+// Returns the trimmed version, or null (after logging) when the manifest
+// has no usable version string. Read/parse failures throw so the caller can
+// record them and try the next candidate path.
+async function readHostControlCompanionVersion(packageJsonPath, outputChannel) {
+    const packageJson = JSON.parse(await fs.readFile(packageJsonPath, 'utf8'));
+    const version = typeof packageJson.version === 'string' ? packageJson.version.trim() : '';
+
+    if (version.length === 0) {
+        outputChannel.appendLine(`Host companion package.json at ${packageJsonPath} did not contain a version.`);
+        return null;
+    }
+
+    return version;
+}
+
+// Candidate VSIX locations, in preference order. Resolve the VSIX next to
+// the manifest that supplied the version, not blindly inside the consuming
+// repo: the source may be a sibling checkout while the packaged VSIX lives
+// in the consuming repo's .devcontainer/dist (where the dev container
+// lifecycle builds it), or in the extension folder itself (where
+// `vsce package` writes it). `vsce package` writes
+// <name>-<version>.vsix; consuming lifecycles may copy it into dist renamed
+// with the publisher prefix, so accept both file names in both locations.
+function buildHostControlVsixCandidatePaths(workspaceRootPath, extensionDirectoryPath, version) {
+    const plainVsixFileName = `dev-container-host-control-${version}.vsix`;
+    const prefixedVsixFileName = `karolis-mauragas.${plainVsixFileName}`;
+    const extensionRepositoryRootPath = path.join(extensionDirectoryPath, '..', '..');
+
+    return [...new Set([
+        path.join(workspaceRootPath, '.devcontainer', 'dist', prefixedVsixFileName),
+        path.join(workspaceRootPath, '.devcontainer', 'dist', plainVsixFileName),
+        path.join(extensionDirectoryPath, plainVsixFileName),
+        path.join(extensionDirectoryPath, prefixedVsixFileName),
+        path.join(extensionRepositoryRootPath, plainVsixFileName),
+        path.join(extensionRepositoryRootPath, prefixedVsixFileName),
+    ])];
+}
+
+// Pick the first candidate that exists on disk; when none do, fall back to
+// the most-preferred candidate path so callers can report where the package
+// was expected.
+async function resolveExistingVsixCandidate(vsixCandidatePaths) {
+    for (const candidatePath of vsixCandidatePaths) {
+        if (await pathExistsOnDisk(candidatePath)) {
+            return { vsixPath: candidatePath, vsixExists: true };
+        }
+    }
+
+    return { vsixPath: vsixCandidatePaths[0], vsixExists: false };
+}
+
 async function getHostControlExtensionSourceMetadata(outputChannel) {
     const workspaceFolders = vscode.workspace.workspaceFolders;
 
@@ -1388,31 +1563,31 @@ async function getHostControlExtensionSourceMetadata(outputChannel) {
         return null;
     }
 
-    const workspaceRoot = workspaceFolders[0].uri;
+    const workspaceRootPath = workspaceFolders[0].uri.fsPath;
     let lastError = null;
 
     for (const relativePath of hostControlExtensionPackageRelativePaths) {
-        const packageJsonPath = path.resolve(workspaceRoot.fsPath, ...relativePath.split('/'));
+        const packageJsonPath = path.resolve(workspaceRootPath, ...relativePath.split('/'));
 
         try {
-            const packageJson = JSON.parse(await fs.readFile(packageJsonPath, 'utf8'));
-            const version = typeof packageJson.version === 'string' ? packageJson.version.trim() : '';
+            const version = await readHostControlCompanionVersion(packageJsonPath, outputChannel);
 
-            if (version.length === 0) {
-                outputChannel.appendLine(`Host companion package.json at ${packageJsonPath} did not contain a version.`);
+            if (!version) {
                 return null;
             }
 
-            const vsixUri = vscode.Uri.joinPath(
-                workspaceRoot,
-                '.devcontainer',
-                'dist',
-                `karolis-mauragas.dev-container-host-control-${version}.vsix`,
-            );
+            const vsixCandidatePaths = buildHostControlVsixCandidatePaths(workspaceRootPath, path.dirname(packageJsonPath), version);
+            const { vsixPath, vsixExists } = await resolveExistingVsixCandidate(vsixCandidatePaths);
+            const vsixUri = typeof vscode.Uri.file === 'function'
+                ? vscode.Uri.file(vsixPath)
+                : { fsPath: vsixPath };
 
             return {
                 version,
                 vsixUri,
+                vsixPath,
+                vsixExists,
+                packageJsonPath,
             };
         } catch (error) {
             lastError = error;
@@ -1465,6 +1640,24 @@ function shouldForceInstallHostControlCompanion(options) {
     return options?.forceInstall === true;
 }
 
+async function confirmHostControlInstall(writeEmitter, outputChannel, sourceMetadata, installedVersion) {
+    const actionLabel = installedVersion ? 'Update' : 'Install';
+    const selection = await vscode.window.showWarningMessage(
+        `${actionLabel} the Dev Container Host Control companion (version ${sourceMetadata.version}) on the local VS Code host from ${sourceMetadata.vsixPath}? This replaces code running locally with the packaged extension.${installedVersion ? ` Currently installed: ${installedVersion}.` : ''}`,
+        { modal: true },
+        actionLabel,
+    );
+
+    if (selection !== actionLabel) {
+        const message = 'Host companion install cancelled by the user.';
+        outputChannel.appendLine(message);
+        writeEmitter.fire(`${message}\r\n`);
+        return false;
+    }
+
+    return true;
+}
+
 async function tryInstallOrUpdateHostControlExtension(writeEmitter, outputChannel, options) {
     const forceInstall = shouldForceInstallHostControlCompanion(options);
     const sourceMetadata = await getHostControlExtensionSourceMetadata(outputChannel);
@@ -1476,9 +1669,28 @@ async function tryInstallOrUpdateHostControlExtension(writeEmitter, outputChanne
     const installedExtension = vscode.extensions.getExtension(hostControlExtensionId);
     const installedVersion = getExtensionVersion(installedExtension);
 
-    if (!forceInstall && installedVersion === sourceMetadata.version) {
-        outputChannel.appendLine(`Android Host Control companion is already at version ${sourceMetadata.version}.`);
+    // Automatic installs only ever move forward: refuse downgrades and
+    // no-ops. The explicit install task passes forceInstall to reinstall
+    // the current version on purpose.
+    if (!forceInstall && installedVersion
+        && compareExtensionVersions(sourceMetadata.version, installedVersion) <= 0) {
+        outputChannel.appendLine(`Android Host Control companion is already at version ${installedVersion} (source is ${sourceMetadata.version}); not installing.`);
         return getHostControlInstallResult(false, false, sourceMetadata.version, installedVersion, null);
+    }
+
+    if (!sourceMetadata.vsixExists) {
+        const message = `Host companion VSIX was not found at ${sourceMetadata.vsixPath}. Package it first (npm run package:dev-container-host-control in the vscode-extensions checkout), then retry.`;
+        outputChannel.appendLine(message);
+        writeEmitter.fire(`${message}\r\n`);
+        return getHostControlInstallResult(false, false, sourceMetadata.version, installedVersion, message);
+    }
+
+    // Installing an extension replaces executable code on the local host.
+    // Except for the explicit install task (forceInstall + skipConfirmation,
+    // invoked deliberately by the user), require confirmation.
+    if (!(forceInstall && options?.skipConfirmation === true)
+        && !await confirmHostControlInstall(writeEmitter, outputChannel, sourceMetadata, installedVersion)) {
+        return getHostControlInstallResult(false, false, sourceMetadata.version, installedVersion, 'Host companion install cancelled by the user.');
     }
 
     await uninstallExtensionIfPresent(hostControlExtensionId, writeEmitter, outputChannel, {
@@ -1504,8 +1716,24 @@ async function tryInstallOrUpdateHostControlExtension(writeEmitter, outputChanne
     }
 }
 
+function assertTrustedWorkspaceForHostRoutedWork() {
+    if (!vscode.workspace.isTrusted) {
+        throw new Error('Trust the workspace before using Workspace Control Android host workflows.');
+    }
+}
+
 async function runInstallHostControlCompanion(writeEmitter, outputChannel) {
-    const installResult = await tryInstallOrUpdateHostControlExtension(writeEmitter, outputChannel, { forceInstall: true });
+    assertTrustedWorkspaceForHostRoutedWork();
+
+    // The user explicitly ran the install task, which is the consent for
+    // this reinstall; automatic flows must confirm (see
+    // tryInstallOrUpdateHostControlExtension).
+    const installResult = await tryInstallOrUpdateHostControlExtension(writeEmitter, outputChannel, { forceInstall: true, skipConfirmation: true });
+
+    if (!installResult.succeeded && installResult.error) {
+        writeEmitter.fire(`Android Host Control companion install failed: ${installResult.error}\r\n`);
+        throw new Error(installResult.error);
+    }
 
     if (!installResult.succeeded && !installResult.attempted) {
         writeEmitter.fire('Android Host Control companion is already installed at the current source version.\r\n');
@@ -1876,6 +2104,8 @@ function shouldFallBackToBridgedAndroidInstall(error, companionCommandWasExecute
 }
 
 async function runInstallBuiltApp(writeEmitter, outputChannel) {
+    assertTrustedWorkspaceForHostRoutedWork();
+
     let companionFailure;
     let companionCommandWasExecuted = false;
 
@@ -1916,6 +2146,8 @@ async function runInstallBuiltApp(writeEmitter, outputChannel) {
 }
 
 async function runCaptureAndroidAppLogs(writeEmitter, outputChannel) {
+    assertTrustedWorkspaceForHostRoutedWork();
+
     const hostControlCommandState = await getAvailableHostControlCommands(writeEmitter, outputChannel);
     const workspaceRootPath = getWorkspaceRootPath();
     const runtimeStatePaths = workspaceRootPath
@@ -2243,6 +2475,8 @@ async function runBridgeAndroidInstall(writeEmitter, outputChannel, companionFai
  * @param {vscode.OutputChannel} outputChannel
  */
 async function runStartEmulatorIfNeeded(writeEmitter, outputChannel) {
+    assertTrustedWorkspaceForHostRoutedWork();
+
     // A phone plugged into the Docker/devcontainer host is visible through the
     // container-side adb bridge even when the UI-host companion cannot see it.
     // Reuse it directly instead of prompting for an emulator on the UI host.
@@ -2832,6 +3066,11 @@ module.exports = {
         getDuplicateDebugEntryNames,
         getVisibleDebugConfigurationDocument,
         getVisibleDebugEntries,
-        normalizeDebugConfigurationName
+        normalizeDebugConfigurationName,
+        compareExtensionVersions,
+        isEndpointProbeAllowed,
+        createBrowserTabStateDocument,
+        getHostControlExtensionSourceMetadata,
+        buildHostControlVsixCandidatePaths
     }
 };

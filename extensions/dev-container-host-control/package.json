@@ -2,9 +2,39 @@
   "name": "dev-container-host-control",
   "displayName": "Dev Container Host Control",
   "description": "Exposes host-side dev container controls, including Git worktree workspace selection plus Android emulator and device management commands.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "karolis-mauragas",
+  "author": "Karolis Mauragas",
   "license": "MIT",
+  "pricing": "Free",
+  "galleryBanner": {
+    "color": "#202228",
+    "theme": "dark"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Limited in Restricted Mode: installing the built app, capturing logs, and creating/opening dev-container worktrees require a trusted workspace. Host Android device and AVD inspection remains available.",
+      "restrictedConfigurations": [
+        "devContainerHostControl.androidSdkPath",
+        "devContainerHostControl.adbPath",
+        "devContainerHostControl.adb.exposeToLocalNetwork"
+      ]
+    },
+    "virtualWorkspaces": false
+  },
+  "homepage": "https://github.com/mauragas/vscode-extensions/tree/main/extensions/dev-container-host-control",
+  "bugs": {
+    "url": "https://github.com/mauragas/vscode-extensions/issues"
+  },
+  "keywords": [
+    "dev-container",
+    "android",
+    "emulator",
+    "adb",
+    "worktree",
+    "git"
+  ],
   "engines": {
     "vscode": "^1.111.0"
   },
@@ -22,12 +52,13 @@
   "scripts": {
     "lint": "node --check extension.js && node --check test/extension-smoke-test.js && node --check test/mocks/vscode.js",
     "test": "NODE_PATH=./test/mocks node test/extension-smoke-test.js",
-    "package": "npx -y --ignore-engines -p node@22 -p @vscode/vsce@4.1.1 vsce package"
+    "package": "npx -y --ignore-engines -p node@22.14.0 -p @vscode/vsce@4.1.1 vsce package"
   },
   "files": [
     "extension.js",
     "LICENSE",
     "README.md",
+    "CHANGELOG.md",
     "media/icon.png"
   ],
   "contributes": {
@@ -206,15 +237,21 @@
       "properties": {
         "devContainerHostControl.androidSdkPath": {
           "type": "string",
-          "scope": "window",
+          "scope": "machine",
           "default": "",
-          "markdownDescription": "Override path to the Android SDK root directory. When empty, Dev Container Host Control auto-discovers the SDK via the `ANDROID_HOME` or `ANDROID_SDK_ROOT` environment variables, then from common OS-specific install locations."
+          "markdownDescription": "Override path to the Android SDK root directory. When empty, Dev Container Host Control auto-discovers the SDK via the `ANDROID_HOME` or `ANDROID_SDK_ROOT` environment variables, then from common OS-specific install locations. Machine-scoped (user settings only) because the SDK tools run on the host; workspace settings cannot set it."
         },
         "devContainerHostControl.adbPath": {
           "type": "string",
-          "scope": "window",
+          "scope": "machine",
           "default": "",
-          "markdownDescription": "Override path to the `adb` binary. When empty, Dev Container Host Control searches the system `PATH` and then `{androidSdkPath}/platform-tools/adb`."
+          "markdownDescription": "Override path to the `adb` binary. When empty, Dev Container Host Control searches the system `PATH` and then `{androidSdkPath}/platform-tools/adb`. Machine-scoped (user settings only) because `adb` runs on the host; workspace settings cannot set it."
+        },
+        "devContainerHostControl.adb.exposeToLocalNetwork": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": true,
+          "markdownDescription": "When true (default), the host adb server is restarted with `adb -a start-server`, binding port 5037 to all interfaces so a dev container can reach it. This also exposes adb to the local network. Set to false (user settings only) to bind localhost only; a remote dev container will then need its own tunnel to `localhost:5037`."
         }
       }
     }

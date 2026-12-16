@@ -1,0 +1,70 @@
+name: publish
+
+# Manual Marketplace publishing via Trusted Publishing (OIDC).
+#
+# One-time setup in the Visual Studio Marketplace publisher management page
+# (https://marketplace.visualstudio.com/manage -> publisher -> Trusted
+# Publishing -> Create):
+#   Repository owner: mauragas
+#   Repository:       vscode-extensions
+#   Workflow:         publish.yml
+#   Environment:      (leave empty)
+#
+# Global Azure DevOps PATs are retired on January 27, 2027; do not add a
+# VSCE_PAT secret for these extensions. Each run exchanges one OIDC token
+# (15-minute credential), so publish each extension in separate runs if the
+# first attempt fails after the exchange.
+#
+# Publish from a commit on main: homepage/repository links in each
+# extension's package.json point at the main branch paths, which only
+# resolve once the extension folder exists there.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Extension to publish to the Visual Studio Marketplace
+        type: choice
+        options:
+          - workspace-control
+          - dev-container-host-control
+          - both
+        default: both
+        required: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Lint and test Workspace Control
+        if: inputs.target == 'workspace-control' || inputs.target == 'both'
+        run: |
+          npm run lint:workspace-control
+          npm run test:workspace-control
+
+      - name: Publish Workspace Control
+        if: inputs.target == 'workspace-control' || inputs.target == 'both'
+        working-directory: extensions/workspace-control
+        run: npx -y @vscode/vsce@4.1.1 publish --oidc
+
+      - name: Lint and test Dev Container Host Control
+        if: inputs.target == 'dev-container-host-control' || inputs.target == 'both'
+        run: |
+          npm run lint:dev-container-host-control
+          npm run test:dev-container-host-control
+
+      - name: Publish Dev Container Host Control
+        if: inputs.target == 'dev-container-host-control' || inputs.target == 'both'
+        working-directory: extensions/dev-container-host-control
+        run: npx -y @vscode/vsce@4.1.1 publish --oidc

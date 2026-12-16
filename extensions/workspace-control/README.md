@@ -11,6 +11,8 @@
 
 The consuming workspace copies this extension into the remote extension host during its dev container lifecycle, so the installed extension details follow the container lifecycle.
 
+Only the primary (first) workspace folder is used; multi-root workspaces are not supported.
+
 ## What it owns
 
 - MCP autostart for the approved workspace servers
@@ -108,14 +110,15 @@ For the advanced launch below, the workspace extension also persists the chosen 
 
 ## Commands contributed by this extension
 
-| Command                                           | Purpose                                                                                       |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Command                                                    | Purpose                                                                                       |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `Workspace Control: Start Exact Debug Entry…`              | Start a visible VS Code debug entry by exact name using the same launch path as Run and Debug |
 | `Workspace Control: Start Full Stack`                      | Launch the standard full-stack debug flow                                                     |
 | `Workspace Control: Start Full Stack (Reuse Browser Tabs)` | Launch while preserving already-open integrated browser tabs                                  |
-| `Workspace Control: Open Existing Full Stack Browser Tabs` | Open the dashboard and web tabs without starting a new full-stack launch                                |
+| `Workspace Control: Open Existing Full Stack Browser Tabs` | Open the dashboard and web tabs without starting a new full-stack launch                      |
 | `Workspace Control: Start Full Stack + Android`            | Launch the full stack and ask the host-side Android companion to start an emulator if needed  |
 | `Workspace Control: Install Built Android App`             | Ask the host-side Android companion to install and launch the current built APK               |
+| `Workspace Control: Capture Android App Logs`              | Ask the host-side Android companion to capture an `adb logcat` snapshot for the current app   |
 
 `Workspace Control: Start Exact Debug Entry…` is the click-parity surface: it resolves a visible debug entry from the workspace `launch` settings and starts that exact named entry through VS Code's debug service without any extra health checks or rerouting.
 
@@ -131,8 +134,8 @@ That task asks the host companion to capture `adb logcat` output on the host, sa
 
 ## Copilot-discoverable tools
 
-| Tool name                                        | Purpose                                                         |
-| ------------------------------------------------ | --------------------------------------------------------------- |
+| Tool name                                         | Purpose                                                         |
+| ------------------------------------------------- | --------------------------------------------------------------- |
 | `get_workspace_debug_entries`                     | Read the visible VS Code debug entry names from launch settings |
 | `get_workspace_full_stack_status`                 | Read current readiness and integrated-browser tab state         |
 | `start_workspace_named_debug_entry`               | Start an exact visible VS Code debug entry by name              |
@@ -144,8 +147,8 @@ That task asks the host companion to capture `adb logcat` output on the host, sa
 
 ## Settings contributed by this extension
 
-| Setting                                                | Purpose                                                  |
-| ------------------------------------------------------ | -------------------------------------------------------- |
+| Setting                                          | Purpose                                                  |
+| ------------------------------------------------ | -------------------------------------------------------- |
 | `workspaceControl.autoLaunch.fullStackOnStartup` | Opt-in startup launch for trusted dev-container sessions |
 | `workspaceControl.mcpAutostart.servers`          | Allowlist of MCP servers to start automatically          |
 
@@ -171,6 +174,45 @@ When no runtime state is recorded, the dashboard is probed at `http://localhost:
 - `.vscode/.runtime-state/android-adb.json`
 
 These files let the extension — and Copilot tools that inspect them — decide whether the stack is healthy, whether browser tabs already exist, which workspace-managed launch workflow is already active, which host adb bridge was reachable for Android workflows, and which launch path makes the most sense.
+
+Only browser tabs matching the tracked dashboard/web targets are persisted in `browser-tabs.json` — unrelated editor tabs are inspected in memory for matching but not written out. Even so, treat `.vscode/.runtime-state/` as generated local state and git-ignore it in the consuming workspace:
+
+```gitignore
+.vscode/.runtime-state/
+```
+
+### How the host companion is found and installed
+
+Consuming repositories do not vendor the extensions. When a workflow needs the host companion, this extension resolves its `package.json` in order:
+
+1. `../vscode-extensions/extensions/dev-container-host-control/package.json` — a sibling checkout of this repository next to the consuming repository
+2. `.devcontainer/vscode-extensions/extensions/dev-container-host-control/package.json` — the legacy in-repo vendored layout
+
+The version read from that manifest selects the VSIX file name. `vsce package` writes it as `dev-container-host-control-<version>.vsix` next to the companion extension; a consuming dev container lifecycle may copy it into `.devcontainer/dist/`, sometimes renamed with the publisher prefix (`karolis-mauragas.dev-container-host-control-<version>.vsix`). This extension searches `.devcontainer/dist/` first, then next to the companion's own `package.json`, then in the vscode-extensions repo root — accepting both file names in each location. All locations must therefore agree on the version — keep the packaged VSIX in sync with the sibling checkout you develop against.
+
+Installing or updating the companion replaces executable code on the local VS Code host, so automatic flows ask for confirmation first and never downgrade an installed newer version; if the VSIX is missing, the flow reports how to package it instead of failing obscurely. The explicit `install: Android Host Control companion` task is the deliberate exception: running it is the consent for a forced reinstall of the packaged version.
+
+## Security and privacy
+
+- **Workspace trust is required** for everything that acts on the workspace or the host: MCP autostart, startup auto-launch, browser-tab snapshots, debug launches, and all host-routed Android workflows (emulator start, built-app install, log capture, companion install) refuse to run in an untrusted workspace. Auto-launch additionally requires running in a dev container and the opt-in `workspaceControl.autoLaunch.fullStackOnStartup` setting (default off).
+- **The consuming workspace's own scripts run as workspace code.** The container-side Android paths execute `scripts/agent/ensure-android-emulator.sh` and `scripts/agent/install-android-app-via-bridge.sh` from the consuming repository (with argument arrays, never a shell string). Only use this extension in dev containers whose scripts you trust — the same trust you already extend to its `tasks.json`/`launch.json`.
+- **Endpoint probes are bounded.** Full-stack addresses are read from `.vscode/.runtime-state/full-stack.json`, so probes refuse URLs with credentials and link-local/cloud-metadata hosts (`169.254.0.0/16`, `metadata.google.internal`, IPv6 link-local), fetched landing-page bodies are capped at 1 MiB, and no network probes happen at all in untrusted workspaces.
+- **State files stay local, but don't commit them.** `browser-tabs.json` contains the labels/URIs of the tracked dashboard/web tabs; `android-adb.json` contains the host adb bridge address; `full-stack.json` contains service addresses. Git-ignore `.vscode/.runtime-state/` (above) — the logcat snapshot written by the host companion can contain sensitive app output (see its README).
+- **Copilot tools disclose workspace state to the model.** `get_workspace_full_stack_status` returns runtime-state documents and the tracked browser-tab snapshot, and `get_workspace_debug_entries` returns visible launch configuration names and the workspace path. Invoke them only in workspaces whose state you are comfortable sharing with your language-model provider.
+- There is **no telemetry and no network traffic** beyond the localhost/full-stack health probes and the adb bridge described above. Output-channel logs include file paths and launch configuration names.
+
+This extension requires VS Code `^1.111.0`.
+
+## Packaging a `.vsix`
+
+This extension is normally copied into the remote extension host by the consuming workspace's dev container lifecycle (see above), not installed from a VSIX on the local machine. To package it anyway — for testing in a plain VS Code window or a different remote setup — run from the repository root:
+
+```bash
+npm run package:workspace-control
+code --install-extension extensions/workspace-control/workspace-control-<version>.vsix --force
+```
+
+This writes `extensions/workspace-control/workspace-control-<version>.vsix` (for example `workspace-control-0.2.1.vsix` at the time of writing; the file name has no publisher prefix). From this extension folder directly, `npm run package` does the same. `npm run package` at the repository root builds all three extensions' VSIX files.
 
 ## If the README still does not show up
 

@@ -18,6 +18,44 @@ assert.equal(typeof extension.__test.getDevContainerWorkspaceLaneItems, 'functio
 assert.equal(typeof extension.__test.getSelectableWorktreeItems, 'function');
 assert.equal(typeof extension.__test.requireDevContainerCheckout, 'function');
 assert.equal(typeof extension.__test.resolveTargetWorktreePathInput, 'function');
+assert.equal(typeof extension.__test.isValidAvdName, 'function');
+assert.equal(typeof extension.__test.isValidSystemImage, 'function');
+assert.equal(typeof extension.__test.isValidBaseReference, 'function');
+assert.equal(typeof extension.__test.getConfiguredStringSetting, 'function');
+assert.equal(typeof extension.__test.shouldExposeAdbServerToLocalNetwork, 'function');
+assert.equal(typeof extension.__test.execCommand, 'function');
+
+// AVD/system-image/base-ref validation guards spawn flag injection from
+// prompt, Quick Pick, and language-model tool inputs.
+assert.equal(extension.__test.isValidAvdName('Pixel_9_API36'), true);
+assert.equal(extension.__test.isValidAvdName('MAUI_Emulator_API_36'), true);
+assert.equal(extension.__test.isValidAvdName('My AVD 1'), true);
+assert.equal(extension.__test.isValidAvdName('-avd'), false);
+assert.equal(extension.__test.isValidAvdName('--no-window'), false);
+assert.equal(extension.__test.isValidAvdName(''), false);
+assert.equal(extension.__test.isValidAvdName('a/b'), false);
+assert.equal(extension.__test.isValidSystemImage('system-images;android-36;google_apis_playstore;x86_64'), true);
+assert.equal(extension.__test.isValidSystemImage('system-images;android-34;google_apis;x86_64'), true);
+assert.equal(extension.__test.isValidSystemImage('system-images;only-two'), false);
+assert.equal(extension.__test.isValidSystemImage('-k evil'), false);
+assert.equal(extension.__test.isValidSystemImage(''), false);
+assert.equal(extension.__test.isValidBaseReference('origin/main'), true);
+assert.equal(extension.__test.isValidBaseReference('feature/my-change'), true);
+assert.equal(extension.__test.isValidBaseReference('0123456789abcdef0123456789abcdef01234567'), true);
+assert.equal(extension.__test.isValidBaseReference('-upload-pack=touch pwn'), false);
+assert.equal(extension.__test.isValidBaseReference('a b'), false);
+assert.equal(extension.__test.isValidBaseReference('a..b'), false);
+assert.equal(extension.__test.isValidBaseReference(''), false);
+
+// Packaging: CHANGELOG must ship; tests/mocks must not.
+assert.ok(extensionPackage.files.includes('CHANGELOG.md'));
+assert.ok(!extensionPackage.files.some((filePattern) => filePattern.startsWith('test')));
+
+// Machine-scoped host settings: sdk/adb paths must not be workspace-settable.
+for (const settingName of ['devContainerHostControl.androidSdkPath', 'devContainerHostControl.adbPath', 'devContainerHostControl.adb.exposeToLocalNetwork']) {
+  const setting = extensionPackage.contributes.configuration.properties[settingName];
+  assert.equal(setting.scope, 'machine', `${settingName} must be machine-scoped`);
+}
 
 const commandContributions = extensionPackage.contributes.commands;
 const openWorkspaceCommandContribution = commandContributions.find((commandContribution) =>
@@ -143,13 +181,17 @@ assert.throws(
 
 async function runWithMockedExecFile(commandResults, callback) {
   const originalExecFile = childProcess.execFile;
+  const originalSpawn = childProcess.spawn;
   const executedProcessCommands = [];
+  const { EventEmitter } = require('node:events');
+  const { PassThrough } = require('node:stream');
+  const nextCommandResult = (executablePath, executableArguments, options) => typeof commandResults === 'function'
+    ? commandResults(executablePath, executableArguments, options)
+    : commandResults.shift();
 
   childProcess.execFile = (executablePath, executableArguments, options, processCallback) => {
     executedProcessCommands.push({ executablePath, executableArguments, options });
-    const commandResult = typeof commandResults === 'function'
-      ? commandResults(executablePath, executableArguments, options)
-      : commandResults.shift();
+    const commandResult = nextCommandResult(executablePath, executableArguments, options);
 
     if (!commandResult) {
       processCallback(new Error(`No mocked command result for ${executablePath} ${executableArguments.join(' ')}`), '', '');
@@ -160,10 +202,46 @@ async function runWithMockedExecFile(commandResults, callback) {
     return undefined;
   };
 
+  // execCommand now uses spawn (with process-tree kill); fake a child
+  // process emitting the mocked stdout/stderr/exit. The emulator binary
+  // spawn must stay real: spawn-assertion tests use a fake emulator script.
+  childProcess.spawn = (executablePath, executableArguments, options) => {
+    if (typeof executablePath === 'string' && path.basename(path.dirname(executablePath)) === 'emulator') {
+      return originalSpawn(executablePath, executableArguments, options);
+    }
+
+    executedProcessCommands.push({ executablePath, executableArguments, options });
+    const commandResult = nextCommandResult(executablePath, executableArguments, options);
+
+    const child = new EventEmitter();
+    child.pid = 424242;
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.unref = () => undefined;
+    child.kill = () => true;
+
+    process.nextTick(() => {
+      if (!commandResult) {
+        child.stdout.end('');
+        child.stderr.end('');
+        child.emit('error', new Error(`No mocked command result for ${executablePath} ${executableArguments.join(' ')}`));
+        child.emit('close', -2, null);
+        return;
+      }
+
+      child.stdout.end(commandResult.stdout ?? '');
+      child.stderr.end(commandResult.stderr ?? '');
+      setImmediate(() => child.emit('close', commandResult.error ? 1 : 0, null));
+    });
+
+    return child;
+  };
+
   try {
     await callback(executedProcessCommands);
   } finally {
     childProcess.execFile = originalExecFile;
+    childProcess.spawn = originalSpawn;
   }
 }
 
@@ -658,9 +736,60 @@ async function runEmulatorSpawnRaceTests() {
   assert.ok(!lateLines.some((line) => line.includes('Failed to launch emulator process')));
 }
 
+// Settings helpers + spawn-based execCommand against the real node binary:
+// non-string settings are ignored (no activation crash), the adb exposure
+// setting defaults on and only an explicit false disables it, and commands
+// capture output / report exit codes / enforce timeouts. Chained into the
+// main sequence below: it mutates the vscode mock and child_process, so it
+// must not run concurrently with the mocked-execFile flows.
+async function runSettingsAndExecTests() {
+  const outputChannel = { appendLine: () => undefined };
+  const previousGetConfiguration = vscode.workspace.getConfiguration;
+
+  try {
+    vscode.workspace.getConfiguration = () => ({ get: () => 42 });
+    assert.equal(extension.__test.getConfiguredStringSetting('devContainerHostControl.adbPath', outputChannel), '');
+    assert.equal(extension.__test.shouldExposeAdbServerToLocalNetwork(), true);
+
+    vscode.workspace.getConfiguration = () => ({ get: () => false });
+    assert.equal(extension.__test.shouldExposeAdbServerToLocalNetwork(), false);
+
+    vscode.workspace.getConfiguration = () => ({ get: () => '  /opt/android/sdk  ' });
+    assert.equal(extension.__test.getConfiguredStringSetting('devContainerHostControl.androidSdkPath', outputChannel), '/opt/android/sdk');
+  } finally {
+    vscode.workspace.getConfiguration = previousGetConfiguration;
+  }
+
+  const stdout = await extension.__test.execCommand(
+    process.execPath, ['-e', "process.stdout.write('hi-from-node')"], outputChannel);
+  assert.equal(stdout, 'hi-from-node');
+
+  await assert.rejects(
+    extension.__test.execCommand(process.execPath, ['-e', 'process.exit(3)'], outputChannel),
+    (error) => /exited with code 3/.test(error.message));
+
+  await assert.rejects(
+    extension.__test.execCommand(
+      process.execPath,
+      ['-e', 'setTimeout(() => undefined, 30000)'],
+      outputChannel,
+      300),
+    (error) => /timed out after 300 ms/.test(error.message));
+
+  await assert.rejects(
+    extension.__test.execCommand(
+      process.execPath,
+      ['-e', "process.stdout.write('x'.repeat(10000))"],
+      outputChannel,
+      15_000,
+      1024),
+    (error) => /exceeded the maximum output length/.test(error.message));
+}
+
 runCommandFlowTests()
   .then(() => runAndroidDeviceSelectionTests())
   .then(() => runEmulatorSpawnRaceTests())
+  .then(() => runSettingsAndExecTests())
   .catch((error) => {
     console.error(error);
     process.exitCode = 1;
