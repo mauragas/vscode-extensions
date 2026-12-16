@@ -1,0 +1,348 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const extension = require('../extension.js');
+const vscodeMock = require('vscode');
+
+assert.equal(typeof extension.activate, 'function');
+assert.equal(typeof extension.deactivate, 'function');
+assert.equal(typeof extension.__test.createDebugEntryMetadata, 'function');
+assert.equal(typeof extension.__test.createDebugEntryCatalogResult, 'function');
+assert.equal(typeof extension.__test.containsAndroidDeviceReadyMarker, 'function');
+assert.equal(extension.__test.containsAndroidDeviceReadyMarker('Android device ready.'), true);
+assert.equal(extension.__test.containsAndroidDeviceReadyMarker('Waiting for device...'), false);
+// Exact-line semantics: surrounding lines and CRLF/CR separators are fine,
+// but the marker embedded in a longer line (banner/prose) is not readiness.
+assert.equal(extension.__test.containsAndroidDeviceReadyMarker('noise\nAndroid device ready.\nmore'), true);
+assert.equal(extension.__test.containsAndroidDeviceReadyMarker('noise\r\nAndroid device ready.\r\n'), true);
+assert.equal(extension.__test.containsAndroidDeviceReadyMarker('noise\rAndroid device ready.'), true);
+assert.equal(extension.__test.containsAndroidDeviceReadyMarker('something said: Android device ready. today'), false);
+assert.equal(extension.__test.containsAndroidDeviceReadyMarker('Android device ready. (best effort)'), false);
+
+const debugEntryMetadata = extension.__test.createDebugEntryMetadata({
+  name: ' Smoke Entry ',
+  type: 'coreclr',
+  presentation: { order: 20 },
+  linux: { presentation: { order: 10 } },
+}, 'configuration');
+
+assert.equal(debugEntryMetadata.debugConfigurationName, 'Smoke Entry');
+assert.equal(debugEntryMetadata.presentationOrder, 10);
+
+const catalog = extension.__test.createDebugEntryCatalogResult(
+  'ready',
+  'ready',
+  {
+    name: 'Workspace',
+    index: 0,
+    uri: { fsPath: '/workspaces/workspace' },
+  },
+  [debugEntryMetadata],
+  [],
+);
+
+assert.equal(Object.prototype.hasOwnProperty.call(catalog, 'workspaceFolder'), false);
+assert.equal(catalog.workspaceFolderName, 'Workspace');
+assert.equal(catalog.workspaceFolderPath, '/workspaces/workspace');
+assert.equal(catalog.workspaceFolderIndex, 0);
+assert.equal(catalog.debugEntries.length, 1);
+
+// Bridged-install fallback scoping: missing companion falls back; an executed
+// companion failing on device visibility falls back; deterministic companion
+// failures (already executed, no device-visibility signal) do not.
+assert.equal(typeof extension.__test.shouldFallBackToBridgedAndroidInstall, 'function');
+assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error('companion not installed'), false), true);
+assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error('No connected Android device found'), true), true);
+assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error('adb install failed: error: no devices/emulators found'), true), true);
+assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error('Android build metadata not found'), true), false);
+assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error('invalid applicationId'), true), false);
+// Generic adb/companion failures are NOT device-visibility failures: a
+// companion that actually ran and failed this way must not fall back.
+assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error('adb install failed: INSTALL_FAILED_INSUFFICIENT_STORAGE'), true), false);
+assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error('adb failed to start daemon'), true), false);
+assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error('Android Host Control companion is not available'), true), false);
+// Command-not-found fallback is narrowed to VS Code's quoted
+// command-not-registered shape: an executed companion whose adb/shell
+// prints a bare "command not found" must not fall back (it would fail the
+// same way through the bridge and mask the real error).
+assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error("command 'devContainerHostControl.installBuiltAndroidApp' not found"), true), true);
+assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error('install command not found'), true), false);
+
+// execFileAsync: success captures output; timeout rejects promptly with timedOut.
+assert.equal(typeof extension.__test.execFileAsync, 'function');
+(async () => {
+    const success = await extension.__test.execFileAsync('bash', ['-c', 'printf hello-from-bash']);
+    assert.equal(success.stdout, 'hello-from-bash');
+
+    await assert.rejects(
+        extension.__test.execFileAsync('bash', ['-c', 'sleep 30'], { timeoutMilliseconds: 300 }),
+        (error) => error.timedOut === true && /timed out after 300 ms/.test(error.message),
+    );
+
+    // A plain non-zero exit is not a timeout (elapsed-time check, not just
+    // error.killed), and must not be described as one.
+    await assert.rejects(
+        extension.__test.execFileAsync('bash', ['-c', 'exit 3']),
+        (error) => error.timedOut === false && !/timed out/.test(error.message),
+    );
+
+    // Timeout kills the whole detached process group, not just the leader:
+    // a grandchild that would write a marker after 1s must never get there.
+    const temporaryDirectoryPath = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-vscode-control-test-'));
+    const grandchildMarkerPath = path.join(temporaryDirectoryPath, 'grandchild-survived.txt');
+
+    try {
+        await assert.rejects(
+            extension.__test.execFileAsync(
+                'bash',
+                ['-c', '(sleep 1; touch "$0") & sleep 30', grandchildMarkerPath],
+                { timeoutMilliseconds: 300 },
+            ),
+            (error) => error.timedOut === true,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1600));
+        assert.equal(fs.existsSync(grandchildMarkerPath), false, 'grandchild process survived the timeout process-group kill');
+    } finally {
+        fs.rmSync(temporaryDirectoryPath, { recursive: true, force: true });
+    }
+
+    // Bridge preflight: best-effort by default, but propagates when the
+    // caller requires it (that propagation is what makes the
+    // container-ready -> host-companion fallback in the launcher reachable).
+    // Reachability is injected, never probed against the real network:
+    // whether a host adb server happens to be listening on this machine
+    // must not change the outcome (or the ~9s of real probe retries).
+    const preflightEmitter = { fire: () => undefined };
+    const preflightOutputChannel = { appendLine: () => undefined, dispose: () => undefined };
+    assert.equal(typeof extension.__test.runAndroidAdbBridgePreflight, 'function');
+    const unreachableProbeOptions = {
+        probeAndroidAdbBridgeEndpoint: async () => false,
+        probeAttemptCount: 1,
+        probeRetryDelayMilliseconds: 0,
+    };
+    await extension.__test.runAndroidAdbBridgePreflight(
+        preflightEmitter, preflightOutputChannel, unreachableProbeOptions);
+    await assert.rejects(
+        extension.__test.runAndroidAdbBridgePreflight(
+            preflightEmitter, preflightOutputChannel,
+            { ...unreachableProbeOptions, throwOnFailure: true }),
+        (error) => /not reachable/.test(error.message),
+    );
+
+    // Recorded-state handoff: a bridge endpoint recorded by ensure (here a
+    // localhost tunnel handoff) is merged into the probe set and, when it
+    // answers the adb protocol, kept byte-for-byte — never overwritten by
+    // a default-host write and never deleted on the failure path.
+    const preflightWorkspacePath = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-vscode-control-preflight-'));
+    const previousPreflightWorkspaceFolders = vscodeMock.workspace.workspaceFolders;
+
+    try {
+        const runtimeStateDirectoryPath = path.join(preflightWorkspacePath, '.vscode', '.runtime-state');
+        fs.mkdirSync(runtimeStateDirectoryPath, { recursive: true });
+        const recordedStateFilePath = path.join(runtimeStateDirectoryPath, 'android-adb.json');
+        const recordedStateContents = `${JSON.stringify({
+            mode: 'host-adb-server',
+            adbServerAddress: 'localhost',
+            adbServerPort: 5037,
+            source: 'ensure-android-emulator.sh',
+        }, null, 2)}\n`;
+        fs.writeFileSync(recordedStateFilePath, recordedStateContents);
+        vscodeMock.workspace.workspaceFolders = [{ uri: { fsPath: preflightWorkspacePath } }];
+
+        const probedEndpoints = [];
+        await extension.__test.runAndroidAdbBridgePreflight(preflightEmitter, preflightOutputChannel, {
+            probeAndroidAdbBridgeEndpoint: async (host, port) => {
+                probedEndpoints.push(`${host}:${port}`);
+                return host === 'localhost' && port === 5037;
+            },
+            probeAttemptCount: 1,
+            probeRetryDelayMilliseconds: 0,
+        });
+
+        assert.equal(
+            probedEndpoints[0], 'localhost:5037',
+            'recorded bridge endpoint must be probed first');
+        assert.equal(
+            fs.readFileSync(recordedStateFilePath, 'utf8'), recordedStateContents,
+            'a recorded endpoint that answers the adb protocol must be preserved verbatim');
+
+        // Only state this preflight itself staled may be deleted: when no
+        // candidate answers, the recorded file it already probed (first,
+        // above) is stale by its own probe and is removed.
+        await extension.__test.runAndroidAdbBridgePreflight(
+            preflightEmitter, preflightOutputChannel, unreachableProbeOptions);
+        assert.equal(
+            fs.existsSync(recordedStateFilePath), false,
+            'recorded bridge state probed dead by this preflight should be deleted');
+
+        // A fresh recorded file is never deleted when a concurrent ensure
+        // rewrote it during the probe (contents changed since read).
+        fs.writeFileSync(recordedStateFilePath, recordedStateContents);
+        const concurrentRewriteOptions = {
+            probeAndroidAdbBridgeEndpoint: async () => {
+                fs.writeFileSync(recordedStateFilePath, `${recordedStateContents} `);
+                return false;
+            },
+            probeAttemptCount: 1,
+            probeRetryDelayMilliseconds: 0,
+        };
+        await extension.__test.runAndroidAdbBridgePreflight(
+            preflightEmitter, preflightOutputChannel, concurrentRewriteOptions);
+        assert.equal(
+            fs.existsSync(recordedStateFilePath), true,
+            'state rewritten during probing must survive this preflight failure');
+    } finally {
+        vscodeMock.workspace.workspaceFolders = previousPreflightWorkspaceFolders;
+        fs.rmSync(preflightWorkspacePath, { recursive: true, force: true });
+    }
+
+    // Bare TCP is not adb: a loopback listener that accepts but never
+    // answers the framed host:devices request must fail the default
+    // probe, while a fake adb smart-socket server answering OKAY +
+    // length-prefixed payload must pass. Both are test-owned loopback
+    // servers, so the result does not depend on the host environment.
+    const net = require('node:net');
+    const listenOnLoopback = (onConnection) => new Promise((resolve) => {
+        const acceptedSockets = new Set();
+        const server = net.createServer((socket) => {
+            acceptedSockets.add(socket);
+            socket.on('close', () => acceptedSockets.delete(socket));
+            onConnection(socket);
+        });
+        server.destroyAcceptedSockets = () => {
+            for (const acceptedSocket of acceptedSockets) {
+                acceptedSocket.destroy();
+            }
+        };
+        server.listen(0, '127.0.0.1', () => resolve(server));
+    });
+    const silentServer = await listenOnLoopback(() => undefined);
+    const fakeAdbServer = await listenOnLoopback((socket) => {
+        socket.on('data', () => {
+            const payload = 'emulator-5554\tdevice\n';
+            socket.end(`OKAY${payload.length.toString(16).padStart(4, '0')}${payload}`);
+        });
+    });
+
+    try {
+        // Assert the protocol probe the preflight relies on directly:
+        // state writes are gated on exactly this evidence.
+        assert.equal(typeof extension.__test.probeAdbServerEndpoint, 'function');
+        assert.equal(
+            await extension.__test.probeAdbServerEndpoint('127.0.0.1', silentServer.address().port, 500),
+            false,
+            'a bare TCP listener must not pass the adb protocol probe');
+        assert.equal(
+            await extension.__test.probeAdbServerEndpoint('127.0.0.1', fakeAdbServer.address().port, 500),
+            true,
+            'an OKAY-framed host:devices response must pass the adb protocol probe');
+    } finally {
+        silentServer.destroyAcceptedSockets();
+        fakeAdbServer.destroyAcceptedSockets();
+        await new Promise((resolve) => silentServer.close(resolve));
+        await new Promise((resolve) => fakeAdbServer.close(resolve));
+    }
+
+    // Companion-missing integration: no registered host-companion command
+    // falls back to the container-side bridged install script, which runs
+    // for real against a fake workspace script.
+    const temporaryWorkspacePath = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-vscode-control-workspace-'));
+    const previousWorkspaceFolders = vscodeMock.workspace.workspaceFolders;
+
+    try {
+        const fakeInstallScriptDirectoryPath = path.join(temporaryWorkspacePath, 'scripts', 'agent');
+        fs.mkdirSync(fakeInstallScriptDirectoryPath, { recursive: true });
+        fs.writeFileSync(
+            path.join(fakeInstallScriptDirectoryPath, 'install-android-app-via-bridge.sh'),
+            '#!/usr/bin/env bash\nset -euo pipefail\nprintf ran > "$(dirname "$0")/bridge-ran.txt"\n',
+        );
+        vscodeMock.workspace.workspaceFolders = [{ uri: { fsPath: temporaryWorkspacePath } }];
+
+        const fallbackLines = [];
+        await extension.__test.runInstallBuiltApp(
+            { fire: (line) => fallbackLines.push(line) },
+            { appendLine: () => undefined },
+        );
+
+        assert.equal(
+            fs.existsSync(path.join(fakeInstallScriptDirectoryPath, 'bridge-ran.txt')),
+            true,
+            'bridged install script did not run after companion-missing fallback',
+        );
+        assert.ok(fallbackLines.some((line) => line.includes('Falling back to container-side bridged adb install')));
+    } finally {
+        vscodeMock.workspace.workspaceFolders = previousWorkspaceFolders;
+        fs.rmSync(temporaryWorkspacePath, { recursive: true, force: true });
+    }
+})().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+});
+
+// Visible debug entry discovery: hidden entries are filtered, duplicates are
+// reported, and ordering honors presentation order (with platform overrides).
+(async () => {
+    assert.equal(typeof extension.__test.getVisibleDebugEntries, 'function');
+    assert.equal(typeof extension.__test.getVisibleDebugConfigurationDocument, 'function');
+
+    const outputLines = [];
+    const outputChannel = { appendLine: (line) => outputLines.push(line) };
+    const previousWorkspaceFolders = vscodeMock.workspace.workspaceFolders;
+    const previousGetConfiguration = vscodeMock.workspace.getConfiguration;
+
+    try {
+        vscodeMock.workspace.workspaceFolders = [];
+        const unavailableCatalog = await extension.__test.getVisibleDebugEntries(outputChannel);
+        assert.equal(unavailableCatalog.status, 'unavailable');
+        assert.equal(unavailableCatalog.debugEntries.length, 0);
+
+        vscodeMock.workspace.workspaceFolders = [
+            { name: 'Workspace', index: 0, uri: { fsPath: '/workspaces/workspace' } },
+        ];
+        vscodeMock.workspace.getConfiguration = () => ({
+            get: (key, fallback) => {
+                if (key === 'configurations') {
+                    return [
+                        { name: 'Later Entry', type: 'coreclr', presentation: { order: 20 } },
+                        { name: 'Hidden Entry', type: 'coreclr', presentation: { hidden: true } },
+                        { name: 'Earlier Entry', type: 'coreclr', presentation: { order: 10 } },
+                        { name: 'Earlier Entry', type: 'coreclr', presentation: { order: 11 } },
+                    ];
+                }
+
+                if (key === 'compounds') {
+                    return [{ name: 'Whole Stack', presentation: { order: 5 } }];
+                }
+
+                return fallback;
+            },
+        });
+
+        const catalog = await extension.__test.getVisibleDebugEntries(outputChannel);
+        assert.equal(catalog.status, 'ready');
+        assert.deepEqual(
+            catalog.debugEntries.map((entry) => entry.debugConfigurationName),
+            ['Whole Stack', 'Earlier Entry', 'Earlier Entry', 'Later Entry'],
+        );
+        assert.deepEqual(catalog.duplicateDebugEntryNames, ['Earlier Entry']);
+
+        const visibleDocument = extension.__test.getVisibleDebugConfigurationDocument(' Earlier Entry ');
+        assert.equal(visibleDocument.name, 'Earlier Entry');
+        assert.equal(
+            extension.__test.getVisibleDebugConfigurationDocument('Hidden Entry'),
+            undefined,
+        );
+        assert.equal(
+            extension.__test.getVisibleDebugConfigurationDocument('Missing Entry'),
+            undefined,
+        );
+    } finally {
+        vscodeMock.workspace.workspaceFolders = previousWorkspaceFolders;
+        vscodeMock.workspace.getConfiguration = previousGetConfiguration;
+    }
+})().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+});

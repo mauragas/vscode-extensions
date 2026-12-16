@@ -1,0 +1,237 @@
+# Dev Container Host Control
+
+`Dev Container Host Control` is the host-side companion extension for dev-container workflows. It runs on the machine that is hosting the VS Code window and exposes host-only operations that the dev container cannot perform directly, including the pre-container Git worktree picker and Android SDK, emulator, and adb operations.
+
+## Where this extension runs
+
+- **Extension kind:** `ui`
+- **Shows up in Extensions:** `Local / Installed`
+- **Installed by:** a packaged `.vsix` installed on the local host (see Installation below)
+- **Used by:** the local Command Palette for worktree-based dev-container opens, the workspace-side `karolis-mauragas.workspace-control` extension, the `workspace-android` custom task flow, and Copilot tools that need host Android operations
+
+This extension exists because some workflows must happen before or outside the dev container. Host Git worktree creation must happen against the host checkout before VS Code opens the selected folder in a container. Android emulator and host adb operations also need to live outside the container on the Local VS Code host.
+
+## Boundary between the dev container and the host
+
+```mermaid
+flowchart LR
+  subgraph Remote["Dev Container / Installed"]
+    WorkspaceExtension["karolis-mauragas.workspace-control<br/>workspace extension"]
+    ContainerTask["workspace-android task<br/>and Copilot tools"]
+    ContainerAdb["Container adb client"]
+  end
+
+  subgraph Local["Local / Installed"]
+    HostExtension["karolis-mauragas.dev-container-host-control<br/>ui extension"]
+    HostAdb["Host adb server"]
+    Emulator["Android emulator / AVD"]
+    SdkTools["Android SDK tools<br/>avdmanager / emulator"]
+  end
+
+  ContainerTask --> WorkspaceExtension
+  WorkspaceExtension --> HostExtension
+  HostExtension --> HostAdb
+  HostExtension --> Emulator
+  HostExtension --> SdkTools
+  ContainerAdb -. "host.docker.internal" .-> HostAdb
+```
+
+In plain English:
+
+- the workspace extension runs in the dev container,
+- this companion extension runs on the Local VS Code host,
+- the companion can create or select host-side Git worktrees before a dev-container workspace opens,
+- the companion can start emulators and manage adb because it has direct access to the host Android SDK,
+- once the emulator is online, the dev container reaches it through `host.docker.internal` only when the VS Code UI host and Docker host are the same machine. Remote dev containers and Codespaces need a reverse tunnel to `localhost:5037` instead.
+
+## Dev-container worktree picker
+
+Use the host-side picker when you want VS Code to ask which workspace lane to use before the dev container is built or opened. The worktree-focused command is the fastest entry point when you only want to create a new host worktree or open an existing one:
+
+```text
+Dev Containers: Prepare New or Existing Worktree for Dev Container
+```
+
+The broader workspace command keeps the original **Current checkout** option as well:
+
+```text
+Dev Containers: Prepare Dev Container Workspace Folder
+```
+
+The command is intentionally host-side:
+
+1. It verifies that the current VS Code window is opened on a local file-backed checkout that contains a `.devcontainer/devcontainer.json` configuration.
+2. The worktree-focused command prompts for **New worktree** or **Existing worktree**; the broader workspace command prompts for **Current checkout**, **New worktree**, or **Existing worktree**.
+3. For **New worktree**, it asks whether to create a new branch or use an existing local branch.
+4. For a new branch, it prompts for branch name, base ref, and target path.
+5. It creates the host-side linked worktree with `git worktree add` and filters stale, prunable, or bare worktree metadata from the existing-worktree picker.
+6. If the `devcontainer` CLI is installed on the host, it runs `devcontainer up --workspace-folder <selected-folder>` so the container is built or started before the folder opens.
+7. It opens the prepared local folder in a new VS Code window. If that window opens locally, use **Dev Containers: Reopen in Container** or **Dev Containers: Open Folder in Container...** from the new window so VS Code attaches to the checked-in `.devcontainer/` configuration.
+
+If the picker you see only lists the folder's built-in Dev Containers configurations, you are in the built-in Dev Containers configuration picker rather than this host companion workflow. Close that picker, install or reinstall the host companion if needed, and run one of the `Dev Containers:` prepare commands from the Command Palette.
+
+If the host does not have the `devcontainer` CLI, the command still opens the selected folder. Use **Dev Containers: Reopen in Container** or **Dev Containers: Open Folder in Container...** from that new window so VS Code builds and attaches to the checked-in `.devcontainer/` configuration.
+
+The picker refuses to run from an already-open remote dev-container workspace because that would create container-local worktrees instead of host-side worktrees.
+
+## Emulator start handoff
+
+```mermaid
+sequenceDiagram
+  participant Task as preLaunchTask / Copilot tool
+  participant WorkspaceExtension as karolis-mauragas.workspace-control
+  participant HostExtension as karolis-mauragas.dev-container-host-control
+  participant AndroidHost as Host adb + emulator
+  participant DevContainer as Dev container adb client
+
+  Task->>WorkspaceExtension: request Android device
+  WorkspaceExtension->>HostExtension: startEmulatorIfNeeded
+  HostExtension->>AndroidHost: start emulator or pick existing AVD
+  HostExtension->>AndroidHost: adb -a start-server
+  AndroidHost-->>HostExtension: device visible in adb
+  HostExtension-->>WorkspaceExtension: ready
+  DevContainer->>AndroidHost: adb connect via host.docker.internal
+```
+
+This is the key interaction to understand:
+
+- the host-side extension boots or selects the emulator,
+- it restarts adb with `-a` so the dev container can reach the host adb server,
+- the workspace-side task then verifies the adb bridge from inside the dev container before claiming success,
+- the dev container then connects to that host-side adb endpoint and continues the build or deploy flow.
+
+The workspace-side bridge check is now a best-effort preflight: it retries the probe a few times and warns if the bridge is still not reachable, but a later workspace Android validation task performs the final adb validation before deploy.
+
+That same host bridge is also what powers the advanced launch:
+
+```text
+🚀📱 Workspace: Full Stack + Android (with Dev Tunnel logs)
+```
+
+When that launch runs, the workspace extension records the reachable host adb endpoint in `.vscode/.runtime-state/android-adb.json`, and the consuming stack reuses that recorded bridge for the dashboard-managed Android resource. The goal is simple: the Android resource shown in the dashboard should see the same devices that the host companion sees through `adb devices -l`.
+
+If the bridge probe still fails after the host workflow succeeds, the most common causes are:
+
+- the dev container is remote from the local VS Code host,
+- the host adb server has rebound to `127.0.0.1` only,
+- or Linux Docker is resolving `host.docker.internal` incorrectly and the container must fall back to the Docker host gateway IP.
+
+In a remote setup, create an SSH reverse tunnel to `localhost:5037` on the remote side and rerun the launch.
+
+On local Linux Docker, the container-side scripts probe multiple host candidates in this order:
+
+1. `host.docker.internal`
+2. the Docker host gateway derived from the container's default route
+3. `localhost` (useful when a reverse tunnel is active)
+
+If the host already shows the emulator in `adb devices -l`, but the dev container still cannot deploy, check that one of those candidates exposes the host adb server on port `5037`.
+
+## Installation
+
+Install this extension on the **host**, not in the remote container shell.
+
+Package the extension from this repository and install the resulting VSIX with the `code` command:
+
+```bash
+npm run package:dev-container-host-control
+code --install-extension extensions/dev-container-host-control/karolis-mauragas.dev-container-host-control-<version>.vsix --force
+```
+
+A consuming workspace can also automate the same steps: its dev container lifecycle can package the VSIX during `postCreateCommand`, and the `karolis-mauragas.workspace-control` workspace extension can then install that VSIX through the VS Code API on the **local** host when a workflow asks for the companion.
+
+## What you can do with it
+
+### Command Palette
+
+After installation, search for any of these commands on the Local VS Code host:
+
+| Command                                                                       | Purpose                                                                                         |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `Dev Containers: Prepare New or Existing Worktree for Dev Container` | Pick and prepare a new or existing host worktree folder                                         |
+| `Dev Containers: Prepare Dev Container Workspace Folder`             | Pick and prepare current checkout, new worktree, or existing worktree                           |
+| `Android: Detect Connected Android Devices`                          | Refresh the current adb device list                                                             |
+| `Android: List Available AVD Emulators`                              | Show configured Android Virtual Devices                                                         |
+| `Android: Start Android Emulator`                                    | Start a chosen AVD, or use a connected physical phone shown in the picker                       |
+| `Android: Start Android Emulator if Needed`                          | Reuse any ready connected device (phone or emulator); start an emulator only when none is ready |
+| `Android: Install Built Android App`                                 | Install and launch the current built APK through host adb                                       |
+| `Android: Capture Android App Logs`                                  | Capture a host-side `adb logcat` snapshot for the app                                           |
+| `Android: Create Android Emulator`                                   | Create a new AVD using `avdmanager`                                                             |
+| `Android: Refresh Android Status`                                    | Refresh both devices and AVDs                                                                   |
+
+### Activity Bar
+
+After activation, an **Android Control** view appears in the activity bar with:
+
+- connected devices,
+- available emulators,
+- quick click-to-start access for existing AVDs.
+
+### Copilot tools
+
+| Tool name                    | Purpose                                        |
+| ---------------------------- | ---------------------------------------------- |
+| `get_android_devices`        | List connected devices via `adb devices -l`    |
+| `list_android_avd_emulators` | List configured AVDs                           |
+| `start_android_emulator`     | Start a named AVD and wait for it to appear    |
+| `create_android_emulator`    | Create a new AVD using `avdmanager create avd` |
+
+## Crash log capture
+
+The host companion can now capture a log snapshot for the currently built Android app without depending on the dev-container adb bridge.
+
+The workspace-side task is:
+
+```text
+Tasks: Run Task → logs: Android app (host)
+```
+
+That flow:
+
+1. reads `.vscode/.runtime-state/android-build.json` to discover the current Android application ID,
+2. runs host-side `adb logcat -d -b main -b system -b crash -v threadtime`,
+3. writes the snapshot to `.vscode/.runtime-state/android-logcat.txt`,
+4. opens the saved snapshot in VS Code for review.
+
+This is intentionally an on-demand snapshot rather than a long-running stream. It is the smallest reliable first step for investigating app-startup crashes.
+
+## Host prerequisites
+
+- Android Studio or the Android command-line tools installed on the host
+- `adb` available on PATH or under the Android SDK
+- the `emulator` package installed on the host
+- at least one Android Virtual Device, unless you plan to create one from the extension
+
+If the Android SDK is in a non-standard location, configure it in local VS Code settings:
+
+```jsonc
+{
+  "devContainerHostControl.androidSdkPath": "/path/to/android/sdk",
+  "devContainerHostControl.adbPath": "/path/to/adb"
+}
+```
+
+## If the README still does not show up
+
+If the extension is already installed and the details pane still shows older content:
+
+1. reinstall the current VSIX package,
+2. reload the VS Code window,
+3. reopen the extension under `Local / Installed`.
+
+Unlike the workspace extension, this extension is delivered as a packaged VSIX, so the local host needs a reinstall to pick up README changes.
+
+## If you still see the old extension
+
+If VS Code still opens an older extension entry, reinstall the current VSIX. After reinstalling, the extension details should show:
+
+- **Identifier:** `karolis-mauragas.dev-container-host-control`
+- **Display name:** `Dev Container Host Control`
+
+## Updating the companion extension
+
+After editing this extension's `README.md`, `extension.js`, or `package.json`, rebuild and reinstall the VSIX:
+
+```bash
+npm run package:dev-container-host-control
+code --install-extension extensions/dev-container-host-control/karolis-mauragas.dev-container-host-control-<version>.vsix --force
+```

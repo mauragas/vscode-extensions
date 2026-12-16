@@ -5,6 +5,8 @@ This repository hosts multiple Visual Studio Code extensions in one place. Each 
 ## Extensions
 
 - [`extensions/git-branches-panel`](extensions/git-branches-panel) — tree view for local Git branches with folder grouping, sync status, and quick branch actions.
+- [`extensions/workspace-control`](extensions/workspace-control) — workspace-side automation inside dev containers: MCP autostart, integrated browser tab tracking, and debug launch helpers. Pairs with Dev Container Host Control.
+- [`extensions/dev-container-host-control`](extensions/dev-container-host-control) — host-side companion that runs in the local VS Code window: dev-container Git worktree picker plus Android emulator and device management.
 
 ## Repository layout
 
@@ -38,6 +40,8 @@ To create the Marketplace upload file for the current extension, run from the re
 
 ```bash
 npm run package:git-branches-panel
+npm run package:workspace-control
+npm run package:dev-container-host-control
 ```
 
 This creates a versioned `.vsix` file inside `extensions/git-branches-panel/`.
