@@ -2,10 +2,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { describe, test } = require('node:test');
 
 const extension = require('../extension.js');
 const vscodeMock = require('vscode');
 
+// Sequential: cases mutate shared mock state (workspace folders, config).
+describe('workspace-control smoke', { concurrency: false }, () => {
+
+test('synchronous helper assertions', () => {
 assert.equal(typeof extension.activate, 'function');
 assert.equal(typeof extension.deactivate, 'function');
 assert.equal(typeof extension.__test.createDebugEntryMetadata, 'function');
@@ -58,6 +63,16 @@ assert.equal(extension.__test.isEndpointProbeAllowed('http://metadata.google.int
 assert.equal(extension.__test.isEndpointProbeAllowed('http://[fe80::1]:5037/'), false);
 assert.equal(extension.__test.isEndpointProbeAllowed('http://user:pass@localhost:5258/health'), false);
 assert.equal(extension.__test.isEndpointProbeAllowed('ftp://localhost:5258/health'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://[fd00:ec2::254]/latest/meta-data/'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://100.100.100.200/latest/meta-data/'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://2852039166/latest/meta-data/'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://0.0.0.0:15077/'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://[::]/'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://224.0.0.1/'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://[ff02::1]/'), false);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://127.0.0.1:15077/'), true);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://[::1]:15077/'), true);
+assert.equal(extension.__test.isEndpointProbeAllowed('http://172.17.0.1:15077/'), true);
 assert.equal(extension.__test.isEndpointProbeAllowed(''), false);
 assert.equal(extension.__test.isEndpointProbeAllowed(undefined), false);
 
@@ -114,10 +129,11 @@ assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error('A
 // same way through the bridge and mask the real error).
 assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error("command 'devContainerHostControl.installBuiltAndroidApp' not found"), true), true);
 assert.equal(extension.__test.shouldFallBackToBridgedAndroidInstall(new Error('install command not found'), true), false);
+});
 
-// execFileAsync: success captures output; timeout rejects promptly with timedOut.
-assert.equal(typeof extension.__test.execFileAsync, 'function');
-(async () => {
+test('execFileAsync, bridge preflight and bridged install', async () => {
+    // execFileAsync: success captures output; timeout rejects promptly with timedOut.
+    assert.equal(typeof extension.__test.execFileAsync, 'function');
     const success = await extension.__test.execFileAsync('bash', ['-c', 'printf hello-from-bash']);
     assert.equal(success.stdout, 'hello-from-bash');
 
@@ -321,14 +337,11 @@ assert.equal(typeof extension.__test.execFileAsync, 'function');
         vscodeMock.workspace.workspaceFolders = previousWorkspaceFolders;
         fs.rmSync(temporaryWorkspacePath, { recursive: true, force: true });
     }
-})().catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
 });
 
 // Privacy: browser-tab snapshots persist only tabs matching the tracked
 // dashboard/web targets — unrelated editor tabs must not be written out.
-(async () => {
+test('browser tab state persists only tracked tabs', async () => {
     assert.equal(typeof extension.__test.createBrowserTabStateDocument, 'function');
 
     const makeTab = (label, uri) => {
@@ -363,14 +376,11 @@ assert.equal(typeof extension.__test.execFileAsync, 'function');
         vscodeMock.window.tabGroups.all = previousTabGroupsAll;
         fs.rmSync(temporaryWorkspacePath, { recursive: true, force: true });
     }
-})().catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
 });
 
 // Visible debug entry discovery: hidden entries are filtered, duplicates are
 // reported, and ordering honors presentation order (with platform overrides).
-(async () => {
+test('visible debug entries and companion VSIX resolution', async () => {
     assert.equal(typeof extension.__test.getVisibleDebugEntries, 'function');
     assert.equal(typeof extension.__test.getVisibleDebugConfigurationDocument, 'function');
 
@@ -467,7 +477,80 @@ assert.equal(typeof extension.__test.execFileAsync, 'function');
         vscodeMock.workspace.workspaceFolders = previousWorkspaceFolders;
         vscodeMock.workspace.getConfiguration = previousGetConfiguration;
     }
-})().catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
+});
+
+test('activate registers commands, tools and task providers, and disposal clears timers', async () => {
+    const previousWorkspaceFolders = vscodeMock.workspace.workspaceFolders;
+    const previousIsTrusted = vscodeMock.workspace.isTrusted;
+    const temporaryWorkspacePath = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-vscode-control-activate-'));
+    const context = { subscriptions: [] };
+
+    try {
+        vscodeMock.__test.resetTestState();
+        vscodeMock.workspace.isTrusted = true;
+        vscodeMock.workspace.workspaceFolders = [
+            { name: 'Workspace', index: 0, uri: { fsPath: temporaryWorkspacePath, scheme: 'file' } },
+        ];
+
+        extension.activate(context);
+
+        assert.deepEqual(
+            vscodeMock.__test.registeredCommands.map((registration) => registration.command).sort(),
+            [
+                'workspaceControl.captureAndroidAppLogs',
+                'workspaceControl.installBuiltAndroidApp',
+                'workspaceControl.openExistingFullStack',
+                'workspaceControl.startFullStack',
+                'workspaceControl.startFullStackReusingBrowserTabs',
+                'workspaceControl.startFullStackWithAndroid',
+                'workspaceControl.startNamedDebugEntry',
+            ],
+        );
+        assert.deepEqual(
+            vscodeMock.__test.registeredTools.map((registration) => registration.name).sort(),
+            [
+                'get_workspace_debug_entries',
+                'get_workspace_full_stack_status',
+                'open_workspace_full_stack_browser_tabs',
+                'start_workspace_full_stack',
+                'start_workspace_full_stack_reusing_browser_tabs',
+                'start_workspace_named_debug_entry',
+            ],
+        );
+        assert.deepEqual(
+            vscodeMock.__test.registeredTaskProviders.map((registration) => registration.type),
+            ['workspace-android', 'workspace-browser'],
+        );
+        assert.ok(context.subscriptions.length > 0);
+        assert.ok(vscodeMock.__test.outputLines.some((line) => line.includes('No MCP servers configured')));
+
+        // A registered command is invocable through the captured callback;
+        // with no workspace folder it reports a structured failure.
+        const startNamedRegistration = vscodeMock.__test.registeredCommands
+            .find((registration) => registration.command === 'workspaceControl.startNamedDebugEntry');
+        vscodeMock.workspace.workspaceFolders = [];
+        const unavailableResult = await startNamedRegistration.callback(undefined);
+        assert.equal(unavailableResult.failureReason, 'debug-entry-catalog-unavailable');
+
+        for (const subscription of context.subscriptions) {
+            subscription.dispose?.();
+        }
+
+        // Disposal cleared the debounced browser-tab snapshot timer.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        assert.equal(
+            fs.existsSync(path.join(temporaryWorkspacePath, '.vscode', '.runtime-state', 'browser-tabs.json')),
+            false,
+        );
+    } finally {
+        for (const subscription of context.subscriptions) {
+            subscription.dispose?.();
+        }
+
+        vscodeMock.workspace.workspaceFolders = previousWorkspaceFolders;
+        vscodeMock.workspace.isTrusted = previousIsTrusted;
+        fs.rmSync(temporaryWorkspacePath, { recursive: true, force: true });
+    }
+});
+
 });

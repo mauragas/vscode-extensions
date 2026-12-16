@@ -14,7 +14,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Limited in Restricted Mode: installing the built app, capturing logs, and creating/opening dev-container worktrees require a trusted workspace. Host Android device and AVD inspection remains available.",
+      "description": "Limited in Restricted Mode: installing the built app, capturing logs, starting/creating emulators, and creating/opening dev-container worktrees require a trusted workspace. Host Android device and AVD inspection remains available.",
       "restrictedConfigurations": [
         "devContainerHostControl.androidSdkPath",
         "devContainerHostControl.adbPath",
@@ -42,17 +42,14 @@
     "Other"
   ],
   "icon": "media/icon.png",
-  "activationEvents": [
-    "onStartupFinished"
-  ],
   "extensionKind": [
     "ui"
   ],
   "main": "./extension.js",
   "scripts": {
-    "lint": "node --check extension.js && node --check test/extension-smoke-test.js && node --check test/mocks/vscode.js",
-    "test": "NODE_PATH=./test/mocks node test/extension-smoke-test.js",
-    "package": "npx -y --ignore-engines -p node@22.14.0 -p @vscode/vsce@4.1.1 vsce package"
+    "lint": "node --check extension.js && node --check test/extension-smoke-test.js && node --check test/mocks/vscode.js && node --check test/run-smoke-test.js",
+    "test": "node test/run-smoke-test.js",
+    "package": "npx -y @vscode/vsce@4.1.1 package"
   },
   "files": [
     "extension.js",

@@ -28,15 +28,27 @@ class LanguageModelTextPart {
 
 class EventEmitter {
   constructor() {
-    this.event = () => undefined;
+    this.listeners = new Set();
+    this.isDisposed = false;
+    this.event = (listener) => {
+      this.listeners.add(listener);
+      return { dispose: () => this.listeners.delete(listener) };
+    };
   }
 
-  fire() {
-    return undefined;
+  fire(data) {
+    if (this.isDisposed) {
+      return;
+    }
+
+    for (const listener of [...this.listeners]) {
+      listener(data);
+    }
   }
 
   dispose() {
-    return undefined;
+    this.isDisposed = true;
+    this.listeners.clear();
   }
 }
 
@@ -64,6 +76,8 @@ const outputLines = [];
 const quickPickSelections = [];
 const inputBoxSelections = [];
 const warningMessageSelections = [];
+const configurationChangeListeners = [];
+const registeredTools = [];
 let workspaceFolders = [];
 
 function resetTestState() {
@@ -78,7 +92,17 @@ function resetTestState() {
   quickPickSelections.length = 0;
   inputBoxSelections.length = 0;
   warningMessageSelections.length = 0;
+  configurationChangeListeners.length = 0;
+  registeredTools.length = 0;
   workspaceFolders = [];
+}
+
+async function fireConfigurationChange(section) {
+  const event = { affectsConfiguration: (candidateSection) => candidateSection === section };
+
+  for (const listener of [...configurationChangeListeners]) {
+    await listener(event);
+  }
 }
 
 function resolveSelection(selection, items, options) {
@@ -118,6 +142,18 @@ module.exports = {
       return workspaceFolders;
     },
     getConfiguration: () => ({ get: (unusedSettingName, defaultValue) => defaultValue }),
+    onDidChangeConfiguration: (listener) => {
+      configurationChangeListeners.push(listener);
+      return {
+        dispose: () => {
+          const index = configurationChangeListeners.indexOf(listener);
+
+          if (index >= 0) {
+            configurationChangeListeners.splice(index, 1);
+          }
+        },
+      };
+    },
     fs: {
       readFile: async () => Buffer.from('{}', 'utf8'),
       writeFile: async () => undefined,
@@ -185,7 +221,21 @@ module.exports = {
     },
   },
   env: { remoteName: undefined },
-  lm: { registerTool: () => ({ dispose: () => undefined }) },
+  lm: {
+    registerTool: (name, tool) => {
+      const registration = { name, tool };
+      registeredTools.push(registration);
+      return {
+        dispose: () => {
+          const index = registeredTools.indexOf(registration);
+
+          if (index >= 0) {
+            registeredTools.splice(index, 1);
+          }
+        },
+      };
+    },
+  },
   Uri: {
     file: (filePath) => ({
       fsPath: filePath,
@@ -220,7 +270,9 @@ module.exports = {
     registeredCommands,
     queueInputBoxSelection,
     queueQuickPickSelection,
+    fireConfigurationChange,
     queueWarningMessageSelection,
+    registeredTools,
     resetTestState,
     setWorkspaceFolders,
     warningMessages,
