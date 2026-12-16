@@ -1373,7 +1373,13 @@ const startEmulatorIfNeededCommandId = 'devContainerHostControl.startEmulatorIfN
 const installBuiltAndroidAppCommandId = 'devContainerHostControl.installBuiltAndroidApp';
 const captureAndroidAppLogsCommandId = 'devContainerHostControl.captureAndroidAppLogs';
 const startEmulatorCommandId = 'devContainerHostControl.startEmulator';
-const hostControlExtensionPackageRelativePath = '.devcontainer/vscode-extensions/extensions/dev-container-host-control/package.json';
+// The host companion source normally lives in a sibling checkout of the
+// vscode-extensions repository next to the consuming repository. The in-repo
+// layout remains as a fallback for consumers that vendor the extensions.
+const hostControlExtensionPackageRelativePaths = [
+    '../vscode-extensions/extensions/dev-container-host-control/package.json',
+    '.devcontainer/vscode-extensions/extensions/dev-container-host-control/package.json',
+];
 
 async function getHostControlExtensionSourceMetadata(outputChannel) {
     const workspaceFolders = vscode.workspace.workspaceFolders;
@@ -1383,33 +1389,39 @@ async function getHostControlExtensionSourceMetadata(outputChannel) {
     }
 
     const workspaceRoot = workspaceFolders[0].uri;
-    const packageJsonUri = vscode.Uri.joinPath(workspaceRoot, ...hostControlExtensionPackageRelativePath.split('/'));
+    let lastError = null;
 
-    try {
-        const packageJson = JSON.parse(await fs.readFile(packageJsonUri.fsPath, 'utf8'));
-        const version = typeof packageJson.version === 'string' ? packageJson.version.trim() : '';
+    for (const relativePath of hostControlExtensionPackageRelativePaths) {
+        const packageJsonPath = path.resolve(workspaceRoot.fsPath, ...relativePath.split('/'));
 
-        if (version.length === 0) {
-            outputChannel.appendLine(`Host companion package.json at ${packageJsonUri.fsPath} did not contain a version.`);
-            return null;
+        try {
+            const packageJson = JSON.parse(await fs.readFile(packageJsonPath, 'utf8'));
+            const version = typeof packageJson.version === 'string' ? packageJson.version.trim() : '';
+
+            if (version.length === 0) {
+                outputChannel.appendLine(`Host companion package.json at ${packageJsonPath} did not contain a version.`);
+                return null;
+            }
+
+            const vsixUri = vscode.Uri.joinPath(
+                workspaceRoot,
+                '.devcontainer',
+                'dist',
+                `karolis-mauragas.dev-container-host-control-${version}.vsix`,
+            );
+
+            return {
+                version,
+                vsixUri,
+            };
+        } catch (error) {
+            lastError = error;
         }
-
-        const vsixUri = vscode.Uri.joinPath(
-            workspaceRoot,
-            '.devcontainer',
-            'dist',
-            `karolis-mauragas.dev-container-host-control-${version}.vsix`,
-        );
-
-        return {
-            version,
-            vsixUri,
-        };
-    } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        outputChannel.appendLine(`Failed to read host companion package.json: ${message}`);
-        return null;
     }
+
+    const message = lastError instanceof Error ? lastError.message : String(lastError);
+    outputChannel.appendLine(`Failed to read host companion package.json: ${message}`);
+    return null;
 }
 
 function getHostControlInstallResult(attempted, succeeded, sourceVersion, installedVersion, error) {
