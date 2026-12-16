@@ -17,7 +17,7 @@ Only the primary (first) workspace folder is used; multi-root workspaces are not
 
 - MCP autostart for the approved workspace servers
 - Integrated browser tab discovery and reuse decisions
-- Full-stack launch commands and Copilot-discoverable tools
+- Full-stack launch commands and language-model tools
 - Runtime-state snapshots in `.vscode/.runtime-state/`
 - The `workspace-android` custom task provider that routes Android host work to the companion extension running outside the container
 
@@ -132,7 +132,7 @@ Tasks: Run Task → logs: Android app (host)
 
 That task asks the host companion to capture `adb logcat` output on the host, save the snapshot into `.vscode/.runtime-state/android-logcat.txt`, and open the artifact in VS Code for crash investigation.
 
-## Copilot-discoverable tools
+## Language-model tools
 
 | Tool name                                         | Purpose                                                         |
 | ------------------------------------------------- | --------------------------------------------------------------- |
@@ -143,7 +143,7 @@ That task asks the host companion to capture `adb logcat` output on the host, sa
 | `start_workspace_full_stack_reusing_browser_tabs` | Start the full stack while preserving existing browser tabs     |
 | `open_workspace_full_stack_browser_tabs`          | Reopen the browser tabs for an already-running stack            |
 
-`start_workspace_named_debug_entry` is the Copilot tool for exact parity with selecting a visible debug entry in Run and Debug. The existing full-stack tools remain smart workspace-managed helpers that can reuse a healthy stack or reopen browser tabs instead of launching a duplicate full-stack session.
+`start_workspace_named_debug_entry` is the language-model tool for exact parity with selecting a visible debug entry in Run and Debug. The existing full-stack tools remain smart workspace-managed helpers that can reuse a healthy stack or reopen browser tabs instead of launching a duplicate full-stack session.
 
 ## Settings contributed by this extension
 
@@ -173,7 +173,7 @@ When no runtime state is recorded, the dashboard is probed at `http://localhost:
 - `.vscode/.runtime-state/workspace-managed-launches/`
 - `.vscode/.runtime-state/android-adb.json`
 
-These files let the extension — and Copilot tools that inspect them — decide whether the stack is healthy, whether browser tabs already exist, which workspace-managed launch workflow is already active, which host adb bridge was reachable for Android workflows, and which launch path makes the most sense.
+These files let the extension — and language-model tools that inspect them — decide whether the stack is healthy, whether browser tabs already exist, which workspace-managed launch workflow is already active, which host adb bridge was reachable for Android workflows, and which launch path makes the most sense.
 
 Only browser tabs matching the tracked dashboard/web targets are persisted in `browser-tabs.json` — unrelated editor tabs are inspected in memory for matching but not written out. Even so, treat `.vscode/.runtime-state/` as generated local state and git-ignore it in the consuming workspace:
 
@@ -198,7 +198,7 @@ Installing or updating the companion replaces executable code on the local VS Co
 - **The consuming workspace's own scripts run as workspace code.** The container-side Android paths execute `scripts/agent/ensure-android-emulator.sh` and `scripts/agent/install-android-app-via-bridge.sh` from the consuming repository (with argument arrays, never a shell string). Only use this extension in dev containers whose scripts you trust — the same trust you already extend to its `tasks.json`/`launch.json`.
 - **Endpoint probes are bounded.** Full-stack addresses are read from `.vscode/.runtime-state/full-stack.json`, so probes refuse URLs with credentials and link-local/cloud-metadata destinations (`169.254.0.0/16`, `100.64.0.0/10`, `metadata.google.internal`, IPv6 `fe80::/10` and `fd00:ec2::254`, unspecified/multicast/reserved ranges), additionally DNS-checks resolved addresses against the same policy, fetched landing-page bodies are capped at 1 MiB, and no network probes happen at all in untrusted workspaces. Loopback and private/docker-gateway addresses remain allowed because the tracked endpoints legitimately live there inside a dev container.
 - **State files stay local, but don't commit them.** `browser-tabs.json` contains the labels/URIs of the tracked dashboard/web tabs; `android-adb.json` contains the host adb bridge address; `full-stack.json` contains service addresses. Git-ignore `.vscode/.runtime-state/` (above) — the logcat snapshot written by the host companion can contain sensitive app output (see its README).
-- **Copilot tools disclose workspace state to the model.** `get_workspace_full_stack_status` returns runtime-state documents and the tracked browser-tab snapshot, and `get_workspace_debug_entries` returns visible launch configuration names and the workspace path. Invoke them only in workspaces whose state you are comfortable sharing with your language-model provider.
+- **Language-model tools disclose workspace state to the model.** `get_workspace_full_stack_status` returns runtime-state documents and the tracked browser-tab snapshot, and `get_workspace_debug_entries` returns visible launch configuration names and the workspace path. Invoke them only in workspaces whose state you are comfortable sharing with your language-model provider.
 - There is **no telemetry and no network traffic** beyond the localhost/full-stack health probes and the adb bridge described above. Output-channel logs include file paths and launch configuration names.
 
 This extension requires VS Code `^1.111.0`.

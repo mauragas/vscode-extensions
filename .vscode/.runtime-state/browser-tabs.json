@@ -1,0 +1,11 @@
+{
+  "status": "ready",
+  "source": "extension:karolis-mauragas.workspace-control",
+  "reason": "tab model changed",
+  "dashboardAddress": "http://localhost:15077",
+  "webApplicationAddress": "http://localhost:5258",
+  "writtenAtUtc": "2026-12-16T15:39:45.380Z",
+  "dashboardTabIsOpen": false,
+  "webTabIsOpen": false,
+  "tabs": []
+}
