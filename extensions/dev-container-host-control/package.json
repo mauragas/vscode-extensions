@@ -1,0 +1,262 @@
+{
+  "name": "dev-container-host-control",
+  "displayName": "Dev Container Host Control",
+  "description": "Exposes host-side dev container controls, including Git worktree workspace selection plus Android emulator and device management commands.",
+  "version": "0.3.1",
+  "publisher": "karolis-mauragas",
+  "author": "Karolis Mauragas",
+  "license": "MIT",
+  "pricing": "Free",
+  "galleryBanner": {
+    "color": "#202228",
+    "theme": "dark"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Limited in Restricted Mode: installing the built app, capturing logs, starting/creating emulators, and creating/opening dev-container worktrees require a trusted workspace. Host Android device and AVD inspection remains available.",
+      "restrictedConfigurations": [
+        "devContainerHostControl.androidSdkPath",
+        "devContainerHostControl.adbPath",
+        "devContainerHostControl.adb.exposeToLocalNetwork"
+      ]
+    },
+    "virtualWorkspaces": false
+  },
+  "homepage": "https://github.com/mauragas/vscode-extensions/tree/main/extensions/dev-container-host-control",
+  "bugs": {
+    "url": "https://github.com/mauragas/vscode-extensions/issues"
+  },
+  "keywords": [
+    "dev-container",
+    "android",
+    "emulator",
+    "adb",
+    "worktree",
+    "git"
+  ],
+  "engines": {
+    "vscode": "^1.111.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "icon": "media/icon.png",
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "lint": "node --check extension.js && node --check test/extension-smoke-test.js && node --check test/mocks/vscode.js && node --check test/run-smoke-test.js",
+    "test": "node test/run-smoke-test.js",
+    "package": "npx -y @vscode/vsce@4.1.1 package",
+    "package:dev-container-host-control": "npm run package"
+  },
+  "files": [
+    "extension.js",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md",
+    "media/icon.png"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "devContainerHostControl.detectDevices",
+        "title": "Detect Connected Android Devices",
+        "category": "Android"
+      },
+      {
+        "command": "devContainerHostControl.listEmulators",
+        "title": "List Available AVD Emulators",
+        "category": "Android"
+      },
+      {
+        "command": "devContainerHostControl.startEmulator",
+        "title": "Start Android Emulator",
+        "category": "Android"
+      },
+      {
+        "command": "devContainerHostControl.startEmulatorIfNeeded",
+        "title": "Start Android Emulator if Needed",
+        "category": "Android"
+      },
+      {
+        "command": "devContainerHostControl.installBuiltAndroidApp",
+        "title": "Install Built Android App",
+        "category": "Android"
+      },
+      {
+        "command": "devContainerHostControl.captureAndroidAppLogs",
+        "title": "Capture Android App Logs",
+        "category": "Android"
+      },
+      {
+        "command": "devContainerHostControl.createEmulator",
+        "title": "Create Android Emulator",
+        "category": "Android"
+      },
+      {
+        "command": "devContainerHostControl.refreshAndroidStatus",
+        "title": "Refresh Android Status",
+        "category": "Android"
+      },
+      {
+        "command": "devContainerHostControl.openDevContainerWorkspace",
+        "title": "Prepare Dev Container Workspace Folder",
+        "category": "Dev Containers"
+      },
+      {
+        "command": "devContainerHostControl.openDevContainerWorktree",
+        "title": "Prepare New or Existing Worktree for Dev Container",
+        "category": "Dev Containers"
+      }
+    ],
+    "views": {
+      "dev-container-host-control-android": [
+        {
+          "id": "devContainerHostControl.androidControlView",
+          "name": "Android Control",
+          "icon": "$(device-mobile)",
+          "contextualTitle": "Android Control"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "dev-container-host-control-android",
+          "title": "Android Control",
+          "icon": "$(device-mobile)"
+        }
+      ]
+    },
+    "languageModelTools": [
+      {
+        "name": "get_android_devices",
+        "tags": [
+          "dev-container",
+          "android",
+          "devices",
+          "adb"
+        ],
+        "toolReferenceName": "get_android_devices",
+        "displayName": "Get Android Devices",
+        "userDescription": "List all connected Android devices and emulators visible to the host adb server.",
+        "modelDescription": "Read-only. Lists connected Android devices and emulators by running adb devices -l on the host. Use to check whether an emulator or physical device is already connected before deciding to start one.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(device-mobile)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "list_android_avd_emulators",
+        "tags": [
+          "dev-container",
+          "android",
+          "avd",
+          "emulator"
+        ],
+        "toolReferenceName": "list_android_avd_emulators",
+        "displayName": "List Android AVD Emulators",
+        "userDescription": "List all Android Virtual Devices (AVDs) already configured on the host.",
+        "modelDescription": "Read-only. Lists the Android Virtual Devices configured on the host via avdmanager or emulator -list-avds. Use to decide which AVD to start or whether a new one needs to be created.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(list-unordered)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "start_android_emulator",
+        "tags": [
+          "dev-container",
+          "android",
+          "emulator",
+          "launch"
+        ],
+        "toolReferenceName": "start_android_emulator",
+        "displayName": "Start Android Emulator",
+        "userDescription": "Start a specific Android Virtual Device (AVD) emulator on the host.",
+        "modelDescription": "Starts the named Android Virtual Device emulator by running the emulator binary on the host. Polls adb devices until the emulator appears. Requires avdName to be a valid AVD name returned by list_android_avd_emulators.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(debug-start)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "avdName": {
+              "type": "string",
+              "description": "Name of the Android Virtual Device (AVD) to start. Must match an existing AVD name."
+            }
+          },
+          "required": [
+            "avdName"
+          ]
+        }
+      },
+      {
+        "name": "create_android_emulator",
+        "tags": [
+          "dev-container",
+          "android",
+          "avd",
+          "create"
+        ],
+        "toolReferenceName": "create_android_emulator",
+        "displayName": "Create Android Emulator",
+        "userDescription": "Create a new Android Virtual Device (AVD) on the host using avdmanager.",
+        "modelDescription": "Creates a new Android Virtual Device using avdmanager create avd on the host. Requires avdName and systemImage. systemImage must be a package path such as system-images;android-36;google_apis_playstore;x86_64. Use list_android_avd_emulators first to avoid creating a duplicate.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(add)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "avdName": {
+              "type": "string",
+              "description": "Name for the new Android Virtual Device (AVD). Must be unique."
+            },
+            "systemImage": {
+              "type": "string",
+              "description": "System image package path, e.g. system-images;android-36;google_apis_playstore;x86_64."
+            }
+          },
+          "required": [
+            "avdName",
+            "systemImage"
+          ]
+        }
+      }
+    ],
+    "configuration": {
+      "title": "Dev Container Host Control",
+      "properties": {
+        "devContainerHostControl.androidSdkPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "markdownDescription": "Override path to the Android SDK root directory. When empty, Dev Container Host Control auto-discovers the SDK via the `ANDROID_HOME` or `ANDROID_SDK_ROOT` environment variables, then from common OS-specific install locations. Machine-scoped (user settings only) because the SDK tools run on the host; workspace settings cannot set it."
+        },
+        "devContainerHostControl.adbPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "markdownDescription": "Override path to the `adb` binary. When empty, Dev Container Host Control searches the system `PATH` and then `{androidSdkPath}/platform-tools/adb`. Machine-scoped (user settings only) because `adb` runs on the host; workspace settings cannot set it."
+        },
+        "devContainerHostControl.adb.exposeToLocalNetwork": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": true,
+          "markdownDescription": "When true (default), the host adb server is restarted with `adb -a start-server`, binding port 5037 to all interfaces so a dev container can reach it. This also exposes adb to the local network. Set to false (user settings only) to bind localhost only; a remote dev container will then need its own tunnel to `localhost:5037`."
+        }
+      }
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mauragas/vscode-extensions",
+    "directory": "extensions/dev-container-host-control"
+  }
+}

@@ -5,6 +5,8 @@ This repository hosts multiple Visual Studio Code extensions in one place. Each 
 ## Extensions
 
 - [`extensions/git-branches-panel`](extensions/git-branches-panel) — tree view for local Git branches with folder grouping, sync status, and quick branch actions.
+- [`extensions/workspace-control`](extensions/workspace-control) — workspace-side automation inside dev containers: MCP autostart, integrated browser tab tracking, and debug launch helpers. Pairs with Dev Container Host Control.
+- [`extensions/dev-container-host-control`](extensions/dev-container-host-control) — host-side companion that runs in the local VS Code window: dev-container Git worktree picker plus Android emulator and device management.
 
 ## Repository layout
 
@@ -19,7 +21,7 @@ This repository hosts multiple Visual Studio Code extensions in one place. Each 
 
 - Node.js 18+ for local development
 - Node.js 20+ recommended for packaging and publishing
-- Visual Studio Code 1.85+
+- Visual Studio Code 1.85+ for `git-branches-panel`; `workspace-control` and `dev-container-host-control` require VS Code `^1.111.0` (they use the language-model tool APIs)
 
 ### Setup
 
@@ -30,7 +32,9 @@ npm run lint
 npm test
 ```
 
-Open the repository in VS Code and press `F5` to launch the Extension Development Host for `git-branches-panel`.
+Open the repository in VS Code and press `F5` to launch the Extension Development Host. Choose the `git-branches-panel` configuration for that extension, or `Run Workspace Control` / `Run Dev Container Host Control` for the helper extensions. Note the host-control worktree picker requires a checkout with `.devcontainer/devcontainer.json` — this repository root is not one — so open a consuming checkout first when exercising that flow.
+
+`workspace-control` and `dev-container-host-control` are plain-JavaScript single-file extensions by design (no build step); `git-branches-panel` is TypeScript. `npm run lint` runs ESLint for all extensions (TypeScript sources and the plain-JavaScript helpers' `extension.js`/tests, per the root flat config) plus `node --check` syntax checks in the helpers' own scripts.
 
 ### Create a `.vsix` package
 
@@ -38,9 +42,17 @@ To create the Marketplace upload file for the current extension, run from the re
 
 ```bash
 npm run package:git-branches-panel
+npm run package:workspace-control
+npm run package:dev-container-host-control
 ```
 
-This creates a versioned `.vsix` file inside `extensions/git-branches-panel/`.
+This creates a versioned `.vsix` file inside the respective extension folder (`extensions/<extension-name>/`), named `<extension-name>-<version>.vsix` (for example `workspace-control-0.2.1.vsix` and `dev-container-host-control-0.3.1.vsix`). Running `npm run package` at the repository root builds all three extensions' VSIX files in one go. Install a packaged file with `code --install-extension extensions/<extension-name>/<extension-name>-<version>.vsix --force`. At the time of writing, `git-branches-panel` is the Marketplace-published extension; `workspace-control` is copied into consuming dev containers and `dev-container-host-control` is installed locally from its packaged `.vsix` — see each extension's README for its distribution model. The release workflow currently releases only `git-branches-panel`.
+
+### Publishing to the Visual Studio Marketplace
+
+`workspace-control` and `dev-container-host-control` are set up to publish with Trusted Publishing (GitHub Actions OIDC, `vsce publish --oidc`) — they are not yet published on the Marketplace; global Azure DevOps PATs are retired on January 27, 2027, so no `VSCE_PAT` secret should be used for them. One-time setup: in the publisher management page (<https://marketplace.visualstudio.com/manage> → publisher `karolis-mauragas` → Trusted Publishing → Create), add a policy with repository owner `mauragas`, repository `vscode-extensions`, workflow `publish.yml`, and no environment. Then run the **Publish** workflow manually (Actions → Publish → Run workflow) and choose the extension(s) to publish; it re-runs lint/tests before publishing.
+
+Publish from a commit on `main` (the `homepage`/`repository.directory` links in each `package.json` point at `main` paths), and expect the automated malware scan and dynamic sandbox check to delay public availability until they pass — see the Security and privacy sections in each extension's README for the runtime behavior the scan will observe (child processes for `adb`/`emulator`/`git`/`devcontainer`, local-VSIX companion install with confirmation, localhost endpoint probes).
 
 ## Contributing
 
@@ -53,8 +65,8 @@ For bug reports, feature requests, and usage questions, see [`SUPPORT.md`](SUPPO
 ## Adding a new extension
 
 1. Create a new folder under `extensions/<extension-name>/`.
-2. Add the extension's own `package.json`, `tsconfig.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `src/`, `resources/`, and `test/`.
-3. Add root build, lint, test, and launch wiring for the new extension.
+2. Add the extension's own `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, and `test/`. TypeScript extensions (like `git-branches-panel`) also add `tsconfig.json`, `src/`, and `resources/`; the plain-JavaScript helper extensions (`workspace-control`, `dev-container-host-control`) are single-file `extension.js` extensions with no build step.
+3. Add root build (if any), lint, test, and launch wiring for the new extension, and a `files` allowlist in its `package.json` so tests/mocks are not shipped in the `.vsix`.
 4. Keep publishable assets inside the extension folder so it can be packaged independently.
 
 ## License

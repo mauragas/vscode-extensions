@@ -137,11 +137,13 @@ test('BranchDataLoader lazily loads sections and throttles explicit remote fetch
     'Remotes',
     'Stash',
     'Worktree',
+    'Hooks',
     'Tags',
   ]);
   assert.ok(loader.getTreeData()[0].children.length > 0);
   assert.equal(loader.getTreeData()[1].children.length, 0);
   assert.equal(loader.getTreeData()[2].children.length, 0);
+  assert.equal(loader.getTreeData()[5].children.length, 0);
 
   await loader.refresh({ sections: ['remote'] });
   assert.equal(calls.getRemoteBranches, 1);
@@ -215,6 +217,7 @@ test('BranchDataLoader groups repositories when multiple repositories are availa
     'Remotes',
     'Stash',
     'Worktree',
+    'Hooks',
     'Tags',
   ]);
 
@@ -229,6 +232,7 @@ test('BranchDataLoader groups repositories when multiple repositories are availa
     'Remotes',
     'Stash',
     'Worktree',
+    'Hooks',
     'Tags',
   ]);
   assert.equal(loader.getCurrentBranch('/repo-a').name, 'main-a');
@@ -248,7 +252,7 @@ test('BranchDataLoader warns on refresh failures and still loads branch data', a
   assert.equal(loader.getCurrentBranch().name, 'main');
   assert.equal(loader.isSectionLoaded('local'), true);
   assert.equal(loader.isSectionLoaded('remote'), false);
-  assert.equal(loader.getTreeData().length, 6);
+  assert.equal(loader.getTreeData().length, 7);
   assert.match(warnings[0], /network is grumpy/);
 });
 
@@ -302,7 +306,7 @@ test('BranchDataLoader only refreshes explicitly requested lazy sections', async
   assert.equal(sections.find((node) => node.path === 'section:tags').children.length, 1);
 });
 
-test('BranchDataLoader shows the Hooks section only when configured hooks exist', async () => {
+test('BranchDataLoader always shows the Hooks section, populated when configured hooks exist', async () => {
   const { dependencies, calls } = createDependencies({
     getHooks: async () => {
       calls.getHooks += 1;
@@ -331,6 +335,21 @@ test('BranchDataLoader shows the Hooks section only when configured hooks exist'
   assert.equal(hooksSection.children.length, 1);
   assert.equal(hooksSection.children[0].kind, 'branch');
   assert.equal(hooksSection.children[0].fullName, 'pre-commit · shared');
+});
+
+test('BranchDataLoader shows the Hooks section even when no hooks are configured', async () => {
+  const { dependencies, calls } = createDependencies();
+  const loader = new BranchDataLoader(dependencies, () => 1_000);
+
+  await loader.refresh();
+
+  const hooksSection = loader.getTreeData().find((node) => node.path === 'section:hooks');
+
+  assert.equal(calls.getHooks, 1);
+  assert.equal(loader.isSectionLoaded('hooks'), true);
+  assert.ok(hooksSection);
+  assert.equal(hooksSection.label, 'Hooks');
+  assert.deepEqual(hooksSection.children, []);
 });
 
 test('BranchDataLoader applies tagSortOrder independently from branch sortOrder', async () => {
