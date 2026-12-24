@@ -7,7 +7,7 @@
 - **Extension kind:** `workspace`
 - **Shows up in Extensions:** `Dev Container / Installed`
 - **Synced by:** the consuming workspace's dev container lifecycle scripts, which copy this folder into the remote extension host
-- **Talks to:** the `karolis-mauragas.dev-container-host-control` UI extension on the **Local VS Code host** when a workflow must cross the dev-container boundary
+- **Talks to:** the `mauragas.dev-container-host-control` UI extension on the **Local VS Code host** when a workflow must cross the dev-container boundary
 
 The consuming workspace copies this extension into the remote extension host during its dev container lifecycle, so the installed extension details follow the container lifecycle.
 
@@ -26,7 +26,7 @@ Only the primary (first) workspace folder is used; multi-root workspaces are not
 ```mermaid
 flowchart LR
   subgraph Remote["Dev Container / Installed"]
-    WorkspaceExtension["karolis-mauragas.dev-container-workspace-control<br/>workspace extension"]
+    WorkspaceExtension["mauragas.dev-container-workspace-control<br/>workspace extension"]
     RuntimeState[".vscode/.runtime-state<br/>full-stack.json<br/>browser-tabs.json<br/>workspace-managed-launches/"]
     Launches["Debug launch commands<br/>Full Stack / Reuse Tabs / Android"]
     AndroidTask["workspace-android<br/>CustomExecution task provider"]
@@ -34,7 +34,7 @@ flowchart LR
   end
 
   subgraph Local["Local VS Code host"]
-    HostExtension["karolis-mauragas.dev-container-host-control<br/>ui extension"]
+    HostExtension["mauragas.dev-container-host-control<br/>ui extension"]
     BrowserTabs["Integrated browser tabs"]
   end
 
@@ -48,9 +48,9 @@ flowchart LR
 
 In plain English:
 
-- `karolis-mauragas.dev-container-workspace-control` lives with the remote workspace in the dev container.
+- `mauragas.dev-container-workspace-control` lives with the remote workspace in the dev container.
 - It can launch debug configurations and inspect workspace state directly.
-- When an operation must happen outside the dev container, it routes the call to the host-side `karolis-mauragas.dev-container-host-control` extension.
+- When an operation must happen outside the dev container, it routes the call to the host-side `mauragas.dev-container-host-control` extension.
 - Integrated browser tabs stay on the Local VS Code host, but their state is written into `.vscode/.runtime-state/browser-tabs.json` for reuse decisions.
 
 ## Startup automation flow
@@ -58,7 +58,7 @@ In plain English:
 ```mermaid
 sequenceDiagram
   participant VSCode as VS Code startup
-  participant WorkspaceExtension as karolis-mauragas.dev-container-workspace-control
+  participant WorkspaceExtension as mauragas.dev-container-workspace-control
   participant Mcp as MCP servers
   participant RuntimeState as .vscode/.runtime-state
   participant Launches as Debug configurations
@@ -83,8 +83,8 @@ This is why the extension waits for startup and workspace trust before it does a
 ```mermaid
 sequenceDiagram
   participant Task as preLaunchTask / workspace-android
-  participant WorkspaceExtension as karolis-mauragas.dev-container-workspace-control
-  participant HostExtension as karolis-mauragas.dev-container-host-control
+  participant WorkspaceExtension as mauragas.dev-container-workspace-control
+  participant HostExtension as mauragas.dev-container-host-control
   participant AndroidHost as Host adb + emulator
 
   Task->>WorkspaceExtension: startEmulatorIfNeeded
@@ -188,7 +188,7 @@ Consuming repositories do not vendor the extensions. When a workflow needs the h
 1. `../vscode-extensions/extensions/dev-container-host-control/package.json` — a sibling checkout of this repository next to the consuming repository
 2. `.devcontainer/vscode-extensions/extensions/dev-container-host-control/package.json` — the legacy in-repo vendored layout
 
-The version read from that manifest selects the VSIX file name. `vsce package` writes it as `dev-container-host-control-<version>.vsix` next to the companion extension; a consuming dev container lifecycle may copy it into `.devcontainer/dist/`, sometimes renamed with the publisher prefix (`karolis-mauragas.dev-container-host-control-<version>.vsix`). This extension searches `.devcontainer/dist/` first, then next to the companion's own `package.json`, then in the vscode-extensions repo root — accepting both file names in each location. All locations must therefore agree on the version — keep the packaged VSIX in sync with the sibling checkout you develop against.
+The version read from that manifest selects the VSIX file name. `vsce package` writes it as `dev-container-host-control-<version>.vsix` next to the companion extension; a consuming dev container lifecycle may copy it into `.devcontainer/dist/`, sometimes renamed with the publisher prefix (`mauragas.dev-container-host-control-<version>.vsix`). This extension searches `.devcontainer/dist/` first, then next to the companion's own `package.json`, then in the vscode-extensions repo root — accepting both file names in each location. All locations must therefore agree on the version — keep the packaged VSIX in sync with the sibling checkout you develop against.
 
 Installing or updating the companion replaces executable code on the local VS Code host, so automatic flows ask for confirmation first and never downgrade an installed newer version; if the VSIX is missing, the flow reports how to package it instead of failing obscurely. The explicit `install: Android Host Control companion` task is the deliberate exception: running it is the consent for a forced reinstall of the packaged version.
 

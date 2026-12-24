@@ -3,7 +3,7 @@
   "displayName": "Dev Container Workspace Control",
   "description": "Coordinates MCP autostart, integrated browser tab tracking, and full-stack debug launches for a VS Code workspace.",
   "version": "0.2.1",
-  "publisher": "karolis-mauragas",
+  "publisher": "mauragas",
   "author": "Karolis Mauragas",
   "license": "MIT",
   "pricing": "Free",
