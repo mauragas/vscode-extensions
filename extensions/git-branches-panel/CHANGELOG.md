@@ -2,9 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [2.5.1] - 2026-12-16
+## [2.5.1] - 2026-12-24
 
 - Made the Hooks section always visible: it is no longer hidden when the repository has no configured local or shared hooks, so it now renders empty (collapsed) like the other sections instead of disappearing until a hook is added; it can still be hidden explicitly via `gitBranchesPanel.sections.hooks.visible` (default `true`).
+- Show Unborn Current Branch in Fresh Repositories.
 
 ## [2.5.0] - 2026-12-15
 

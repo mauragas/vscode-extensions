@@ -314,6 +314,41 @@ test('getBranches preserves source metadata for branches created from another re
   assert.equal(childBranch.createdFromDisplayKind, 'exact');
 });
 
+test('getBranches includes the unborn current branch of a freshly initialized repository', async (t) => {
+  const repoRoot = mkdtempSync(join(tmpdir(), 'git-branches-panel-test-'));
+  t.after(() => {
+    rmSync(repoRoot, { recursive: true, force: true });
+  });
+
+  runGit(repoRoot, ['init', '-b', 'main']);
+  configureRepository(repoRoot);
+
+  const branches = await getBranches(repoRoot);
+
+  assert.equal(branches.length, 1);
+  assert.equal(branches[0].name, 'main');
+  assert.equal(branches[0].isCurrent, true);
+  assert.equal(branches[0].scope, 'local');
+});
+
+test('getBranches includes an unborn branch with a slash in its name', async (t) => {
+  const repoRoot = mkdtempSync(join(tmpdir(), 'git-branches-panel-test-'));
+  t.after(() => {
+    rmSync(repoRoot, { recursive: true, force: true });
+  });
+
+  runGit(repoRoot, ['init', '-b', 'feature/fresh']);
+  configureRepository(repoRoot);
+
+  const branches = await getBranches(repoRoot);
+
+  assert.deepEqual(
+    branches.map((branch) => branch.name),
+    ['feature/fresh']
+  );
+  assert.equal(branches[0].isCurrent, true);
+});
+
 test('getBranches preserves source metadata for local branches named with a heads/ prefix', async (t) => {
   const repoRoot = createTempRepository(t);
 
