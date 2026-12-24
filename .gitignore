@@ -9,3 +9,4 @@ extensions/*/coverage/
 extensions/*/.nyc_output/
 *.vsix
 .kilo/plans/*
+.vscode/.runtime-state/browser-tabs.json

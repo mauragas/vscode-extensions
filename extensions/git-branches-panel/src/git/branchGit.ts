@@ -219,7 +219,51 @@ export async function getBranches(repoRoot: string): Promise<BranchInfo[]> {
     })
   );
 
-  return enrichedBranches;
+  const unbornCurrentBranch = await resolveUnbornCurrentBranch(repoRoot, enrichedBranches);
+
+  return unbornCurrentBranch
+    ? [unbornCurrentBranch, ...enrichedBranches]
+    : enrichedBranches;
+}
+
+// A freshly initialized repository has an unborn HEAD branch: HEAD points at
+// refs/heads/<name> but no ref or commit exists yet, so for-each-ref never
+// lists it and the Local section would look empty. Synthesize an entry so
+// the current (unborn) branch is still shown.
+async function resolveUnbornCurrentBranch(
+  repoRoot: string,
+  branches: readonly BranchInfo[]
+): Promise<BranchInfo | undefined> {
+  if (branches.some((branch) => branch.isCurrent)) {
+    return undefined;
+  }
+
+  try {
+    const { stdout } = await runGit(repoRoot, ['symbolic-ref', '-q', 'HEAD']);
+    const ref = stdout.trim();
+
+    if (!ref.startsWith('refs/heads/')) {
+      return undefined;
+    }
+
+    const name = ref.slice('refs/heads/'.length);
+    if (!name || branches.some((branch) => branch.name === name)) {
+      return undefined;
+    }
+
+    return {
+      name,
+      isCurrent: true,
+      scope: 'local',
+      lastCommitDate: '',
+      lastCommit: '',
+      aheadCount: 0,
+      behindCount: 0,
+      upstreamMissing: false,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export async function checkoutBranch(repoRoot: string, branchName: string): Promise<void> {

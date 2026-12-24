@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.5.1] - 2026-12-24
+
+- Made the Hooks section always visible: it is no longer hidden when the repository has no configured local or shared hooks, so it now renders empty (collapsed) like the other sections instead of disappearing until a hook is added; it can still be hidden explicitly via `gitBranchesPanel.sections.hooks.visible` (default `true`).
+- Show Unborn Current Branch in Fresh Repositories.
+
 ## [2.5.0] - 2026-12-15
 
 - Added opt-in checkout hooks under `gitBranchesPanel.checkout.*`: choose one before-checkout action (`fetchSelectedBranch`, `fetchAllBranches`, `fetchAllAndPruneBranches`, `pullSelectedBranch`, or `fetchAllAndPruneBranchesAndPullSelectedBranch` to fetch all remotes with pruning and then pull the selected branch; default `none`) and optionally prune local branches with missing upstreams after a successful checkout (default off), with a confirmation prompt before anything is deleted and protected/current branches always skipped.

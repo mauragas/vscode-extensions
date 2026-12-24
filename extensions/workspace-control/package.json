@@ -1,0 +1,280 @@
+{
+  "name": "workspace-control",
+  "displayName": "Workspace Control",
+  "description": "Coordinates MCP autostart, integrated browser tab tracking, and full-stack debug launches for a VS Code workspace.",
+  "version": "0.2.1",
+  "publisher": "karolis-mauragas",
+  "author": "Karolis Mauragas",
+  "license": "MIT",
+  "pricing": "Free",
+  "galleryBanner": {
+    "color": "#0D7377",
+    "theme": "dark"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Limited in Restricted Mode: MCP autostart, auto-launch, browser-tab tracking, debug launches, and Android host workflows require a trusted workspace. Read-only status inspection remains available.",
+      "restrictedConfigurations": [
+        "workspaceControl.autoLaunch.fullStackOnStartup",
+        "workspaceControl.mcpAutostart.servers"
+      ]
+    },
+    "virtualWorkspaces": false
+  },
+  "homepage": "https://github.com/mauragas/vscode-extensions/tree/main/extensions/workspace-control",
+  "bugs": {
+    "url": "https://github.com/mauragas/vscode-extensions/issues"
+  },
+  "keywords": [
+    "dev-container",
+    "debug",
+    "mcp",
+    "workspace",
+    "android"
+  ],
+  "files": [
+    "extension.js",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md",
+    "media/icon.png"
+  ],
+  "engines": {
+    "vscode": "^1.111.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "icon": "media/icon.png",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "lint": "node --check extension.js && node --check test/extension-smoke-test.js && node --check test/mocks/vscode.js && node --check test/run-smoke-test.js",
+    "test": "node test/run-smoke-test.js",
+    "package": "npx -y @vscode/vsce@4.1.1 package",
+    "package:workspace-control": "npm run package"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "workspaceControl.startFullStack",
+        "title": "Start Full Stack",
+        "category": "Workspace Control"
+      },
+      {
+        "command": "workspaceControl.startFullStackReusingBrowserTabs",
+        "title": "Start Full Stack (Reuse Browser Tabs)",
+        "category": "Workspace Control"
+      },
+      {
+        "command": "workspaceControl.openExistingFullStack",
+        "title": "Open Existing Full Stack Browser Tabs",
+        "category": "Workspace Control"
+      },
+      {
+        "command": "workspaceControl.startNamedDebugEntry",
+        "title": "Start Exact Debug Entry\u2026",
+        "category": "Workspace Control"
+      },
+      {
+        "command": "workspaceControl.startFullStackWithAndroid",
+        "title": "Start Full Stack + Android",
+        "category": "Workspace Control"
+      },
+      {
+        "command": "workspaceControl.installBuiltAndroidApp",
+        "title": "Install Built Android App",
+        "category": "Workspace Control"
+      },
+      {
+        "command": "workspaceControl.captureAndroidAppLogs",
+        "title": "Capture Android App Logs",
+        "category": "Workspace Control"
+      }
+    ],
+    "languageModelTools": [
+      {
+        "name": "get_workspace_debug_entries",
+        "tags": [
+          "workspace",
+          "debug",
+          "launch",
+          "launch.json"
+        ],
+        "toolReferenceName": "get_workspace_debug_entries",
+        "displayName": "Get Workspace Debug Entries",
+        "userDescription": "List the visible VS Code debug entries from the workspace launch settings without launching anything.",
+        "modelDescription": "Read-only. Lists the visible VS Code debug configurations and compounds from the workspace launch settings, including the exact names that can be started through the exact debug-entry launch flow. Use this before starting a named debug entry when you need the exact visible entry name.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(list-tree)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "get_workspace_full_stack_status",
+        "tags": [
+          "workspace",
+          "full-stack",
+          "status",
+          "debug"
+        ],
+        "toolReferenceName": "get_workspace_full_stack_status",
+        "displayName": "Get Workspace Full Stack Status",
+        "userDescription": "Inspect current full-stack readiness and integrated-browser tab state without launching anything.",
+        "modelDescription": "Read-only. Reports current full-stack runtime readiness and integrated-browser tab state by reading the existing runtime-state helpers. Use this to decide whether to start the stack, reuse existing tabs, or open already-running tabs. Do not use it to launch or modify anything.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(pulse)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "start_workspace_full_stack",
+        "tags": [
+          "workspace",
+          "full-stack",
+          "launch",
+          "debug"
+        ],
+        "toolReferenceName": "start_workspace_full_stack",
+        "displayName": "Start Workspace Full Stack",
+        "userDescription": "Launch the standard full stack using the existing workspace debug flow.",
+        "modelDescription": "Starts the standard full stack through a status-aware workspace-managed launch helper, not the exact equivalent of clicking `\ud83d\ude80 Workspace: Full Stack` in Run and Debug. If the full stack is already healthy, the command reuses it and reopens any missing integrated browser tabs instead of launching a duplicate full-stack launch. Use when the full stack is not already healthy. Do not use when the full stack is already running and you only need existing tabs. Do not use when exact click parity with a named VS Code debug entry is required.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(debug-start)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "start_workspace_named_debug_entry",
+        "tags": [
+          "workspace",
+          "debug",
+          "launch",
+          "launch.json"
+        ],
+        "toolReferenceName": "start_workspace_named_debug_entry",
+        "displayName": "Start Workspace Named Debug Entry",
+        "userDescription": "Start an exact visible VS Code debug entry by name using the same launch path as selecting it in Run and Debug.",
+        "modelDescription": "Starts an exact visible VS Code debug entry by name using the same VS Code debug-service launch path as selecting the entry in Run and Debug. This does not inspect runtime health, reuse browser tabs, or reroute to smart workspace-managed launch helpers. Use when exact parity with a named launch.json entry is required.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(debug-start)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "debugConfigurationName": {
+              "type": "string",
+              "description": "The exact visible debug entry name from the workspace launch settings, such as \ud83d\ude80 Workspace: Full Stack."
+            }
+          },
+          "required": [
+            "debugConfigurationName"
+          ]
+        }
+      },
+      {
+        "name": "start_workspace_full_stack_reusing_browser_tabs",
+        "tags": [
+          "workspace",
+          "full-stack",
+          "launch",
+          "browser-tabs"
+        ],
+        "toolReferenceName": "start_workspace_full_stack_reusing_browser_tabs",
+        "displayName": "Start Workspace Full Stack Reusing Browser Tabs",
+        "userDescription": "Launch the standard full stack while reusing already-open integrated browser tabs.",
+        "modelDescription": "Starts the standard full stack through a status-aware workspace-managed browser-tab reuse helper, not the exact equivalent of clicking `\ud83d\ude80 Workspace: Full Stack (reuse browser tabs)` in Run and Debug. If the full stack is already healthy, the command reuses it and reopens any missing integrated browser tabs instead of launching a duplicate full-stack launch. Use when you want to keep already-open integrated browser tabs. Do not use when you want a fresh set of browser tabs. Do not use when exact click parity with a named VS Code debug entry is required.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(debug-rerun)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "open_workspace_full_stack_browser_tabs",
+        "tags": [
+          "workspace",
+          "full-stack",
+          "browser-tabs",
+          "debug"
+        ],
+        "toolReferenceName": "open_workspace_full_stack_browser_tabs",
+        "displayName": "Open Workspace Full Stack Browser Tabs",
+        "userDescription": "Open the existing dashboard and web tabs without starting a new full-stack session.",
+        "modelDescription": "Opens the existing full-stack browser tabs through a status-aware workspace-managed helper, not the exact equivalent of clicking `\ud83c\udf10 Full Stack: Open Existing Stack` in Run and Debug. Use when the full stack is already healthy. Do not use when the stack is not running or when exact click parity with a named VS Code debug entry is required.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(browser)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    ],
+    "configuration": {
+      "title": "Workspace Control",
+      "properties": {
+        "workspaceControl.autoLaunch.fullStackOnStartup": {
+          "type": "boolean",
+          "scope": "window",
+          "default": false,
+          "markdownDescription": "Automatically launches the Workspace full-stack debug workflow during trusted dev-container startup."
+        },
+        "workspaceControl.mcpAutostart.servers": {
+          "type": "array",
+          "scope": "window",
+          "default": [
+            "playwright",
+            "learn"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "markdownDescription": "Workspace MCP server names that Workspace Control should start automatically after VS Code finishes opening a trusted workspace."
+        }
+      }
+    },
+    "taskDefinitions": [
+      {
+        "type": "workspace-android",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The Android task command to run. Supported values: 'startEmulatorIfNeeded', 'installBuiltApp', 'captureAppLogs', and 'installHostControlCompanion'."
+          }
+        }
+      },
+      {
+        "type": "workspace-browser",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The integrated-browser task command to run. Supported values: 'closeWebTabs'."
+          }
+        }
+      }
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mauragas/vscode-extensions",
+    "directory": "extensions/workspace-control"
+  }
+}
