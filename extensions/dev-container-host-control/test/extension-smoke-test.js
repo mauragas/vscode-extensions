@@ -50,6 +50,7 @@ assert.equal(extension.__test.isValidBaseReference('0123456789abcdef0123456789ab
 assert.equal(extension.__test.isValidBaseReference('HEAD~1'), true);
 assert.equal(extension.__test.isValidBaseReference('HEAD^2'), true);
 assert.equal(extension.__test.isValidBaseReference('HEAD@{1}'), true);
+assert.equal(extension.__test.isValidBaseReference('HEAD~1^2'), true);
 assert.equal(extension.__test.isValidBaseReference('-upload-pack=touch pwn'), false);
 assert.equal(extension.__test.isValidBaseReference('a b'), false);
 assert.equal(extension.__test.isValidBaseReference('a..b'), false);

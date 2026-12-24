@@ -2507,12 +2507,16 @@ function execFileAsync(executablePath, executableArguments, options = {}) {
                 await killChildProcessTree(child);
             }
 
-            const reason = spawnFailure?.message
-                ?? (maximumOutputExceeded
-                    ? 'stdout/stderr exceeded the maximum output length'
-                    : signal
-                        ? `terminated by signal ${signal}`
-                        : `exited with code ${exitCode}`);
+            let reason = spawnFailure?.message ?? null;
+            if (reason === null) {
+                if (maximumOutputExceeded) {
+                    reason = 'stdout/stderr exceeded the maximum output length';
+                } else if (signal) {
+                    reason = `terminated by signal ${signal}`;
+                } else {
+                    reason = `exited with code ${exitCode}`;
+                }
+            }
             const timedOutNote = timedOut ? ` (timed out after ${timeoutMilliseconds} ms)` : '';
             const failure = new Error(`Command '${executablePath} ${executableArguments.join(' ')}' failed${timedOutNote}: ${reason}`);
             failure.stdout = standardOutput;

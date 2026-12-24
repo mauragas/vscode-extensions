@@ -95,7 +95,7 @@ function isValidBaseReference(value) {
         && !trimmedValue.endsWith('.lock')
         && !/[\s:?*[\]\\]/.test(trimmedValue)
         && !/[\u0000-\u001f\u007f]/.test(trimmedValue)
-        && /^(?:[A-Za-z0-9][A-Za-z0-9._/-]*?)?(?:~[0-9]*|\^[0-9]*|@\{[0-9]+\})*$/.test(trimmedValue)
+        && /^(?:[A-Za-z0-9][A-Za-z0-9._/-]*)?(?:[~^]\d*|@\{\d+\})*$/.test(trimmedValue)
         && trimmedValue !== '@';
 }
 
@@ -415,12 +415,16 @@ function execCommand(
                 await killChildProcessTreeLocal(child);
             }
 
-            const reason = spawnFailure?.message
-                ?? (maximumOutputExceeded
-                    ? `stdout/stderr exceeded the maximum output length of ${maxBufferBytes} bytes`
-                    : signal
-                        ? `terminated by signal ${signal}`
-                        : `exited with code ${exitCode}`);
+            let reason = spawnFailure?.message ?? null;
+            if (reason === null) {
+                if (maximumOutputExceeded) {
+                    reason = `stdout/stderr exceeded the maximum output length of ${maxBufferBytes} bytes`;
+                } else if (signal) {
+                    reason = `terminated by signal ${signal}`;
+                } else {
+                    reason = `exited with code ${exitCode}`;
+                }
+            }
             const timedOutNote = timedOut ? ` (timed out after ${timeoutMilliseconds} ms)` : '';
             reject(new Error(`Command '${formattedCommand}' failed${timedOutNote}: ${reason}`));
         });
@@ -2618,15 +2622,20 @@ class StartAndroidEmulatorTool {
         updateStatusBar(androidState.statusBarItem, devicesResult.devices);
 
         const success = bootedDevice !== undefined;
+        const spawnFailureMessage = spawnFailureTracker.getFailure();
+        let emulatorStartError = null;
+        if (!success) {
+            emulatorStartError = spawnFailureMessage
+                ? `Emulator '${avdName}' failed to start: ${spawnFailureMessage}`
+                : `Emulator '${avdName}' was launched but did not appear in adb within ${emulatorStartupTimeoutMilliseconds / 1000}s.`;
+        }
         const structuredResult = {
             kind: 'android-emulator-start',
             toolName: startAndroidEmulatorToolName,
             avdName,
             success,
             serialNumber: bootedDevice?.serialNumber ?? null,
-            error: success ? null : (spawnFailureTracker.getFailure()
-                ? `Emulator '${avdName}' failed to start: ${spawnFailureTracker.getFailure()}`
-                : `Emulator '${avdName}' was launched but did not appear in adb within ${emulatorStartupTimeoutMilliseconds / 1000}s.`),
+            error: emulatorStartError,
         };
 
         const summaryText = success
