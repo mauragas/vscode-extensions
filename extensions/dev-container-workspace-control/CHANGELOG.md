@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [0.2.2] - 2026-12-24
 
 - Renamed the extension from `workspace-control` to `dev-container-workspace-control` (display name "Dev Container Workspace Control") because the name `workspace-control` already exists on the Visual Studio Marketplace under another publisher. Command IDs (`workspaceControl.*`), settings (`workspaceControl.*`), language-model tool names, and the `workspace-android`/`workspace-browser` task types are unchanged, so consuming workspaces do not need to update their settings or tasks.
-- Shortened the publisher handle to `mauragas` before the first Marketplace publication; the extension ID is now `mauragas.dev-container-workspace-control` and the host companion ID is `mauragas.dev-container-host-control`.
+- The Marketplace publisher is `karolis-mauragas`, matching the publishing account; the extension ID is `karolis-mauragas.dev-container-workspace-control` and the host companion ID is `karolis-mauragas.dev-container-host-control`.
 
 ## [0.2.1] - 2026-12-16
 
@@ -18,8 +18,8 @@ All notable changes to this project will be documented in this file.
 
 ## [0.2.0]
 
-- Initial release in this extensions repository as `mauragas.workspace-control`.
+- Initial release in this extensions repository as `karolis-mauragas.workspace-control`.
 - Coordinates MCP autostart, integrated browser tab tracking, and full-stack debug launches inside dev containers.
-- Routes Android host work to the `mauragas.dev-container-host-control` companion through the `workspace-android` custom task provider.
+- Routes Android host work to the `karolis-mauragas.dev-container-host-control` companion through the `workspace-android` custom task provider.
 - Android ensure-probe environment variables use the `WORKSPACE_ANDROID_*` prefix.
 - Expected full-stack launch configuration names are prefixed with `Workspace:` instead of a stack-specific name; consuming workspaces must rename their `.vscode/launch.json` entries accordingly.
