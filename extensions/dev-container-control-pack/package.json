@@ -1,0 +1,54 @@
+{
+  "name": "dev-container-control-pack",
+  "displayName": "Dev Container Control Pack",
+  "description": "Extension pack that installs Dev Container Host Control and Dev Container Workspace Control together.",
+  "version": "0.1.0",
+  "publisher": "karolis-mauragas",
+  "author": "Karolis Mauragas",
+  "license": "MIT",
+  "pricing": "Free",
+  "engines": {
+    "vscode": "^1.111.0"
+  },
+  "categories": [
+    "Extension Packs"
+  ],
+  "keywords": [
+    "devcontainer",
+    "dev container",
+    "extension pack",
+    "companion",
+    "host control",
+    "workspace control"
+  ],
+  "extensionPack": [
+    "karolis-mauragas.dev-container-host-control",
+    "karolis-mauragas.dev-container-workspace-control"
+  ],
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#202228",
+    "theme": "dark"
+  },
+  "homepage": "https://github.com/mauragas/vscode-extensions/tree/main/extensions/dev-container-control-pack",
+  "bugs": {
+    "url": "https://github.com/mauragas/vscode-extensions/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mauragas/vscode-extensions",
+    "directory": "extensions/dev-container-control-pack"
+  },
+  "files": [
+    "media/icon.png",
+    "package.json",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "lint": "node --check test/validate-pack.js",
+    "test": "node test/validate-pack.js",
+    "package": "npx -y @vscode/vsce@4.1.1 package"
+  }
+}

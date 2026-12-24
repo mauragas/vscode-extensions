@@ -2,7 +2,7 @@
   "name": "dev-container-host-control",
   "displayName": "Dev Container Host Control",
   "description": "Exposes host-side dev container controls, including Git worktree workspace selection plus Android emulator and device management commands.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "publisher": "karolis-mauragas",
   "author": "Karolis Mauragas",
   "license": "MIT",

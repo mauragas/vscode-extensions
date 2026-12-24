@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.2] - 2026-12-24
+
+- New icon paired with Dev Container Workspace Control: both extensions now share the same dark rounded tile and corner badge — orange with an arrow pointing out to the host here, teal with an arrow pointing into the workspace there — so the companion relationship is visible in the Extensions list. The phone/device glyph is retained.
+
 ## [0.3.1] - 2026-12-16
 
 - Security: `androidSdkPath`, `adbPath`, and the new `adb.exposeToLocalNetwork` settings are now machine-scoped (user settings only), so workspace/folder settings can no longer redirect host binary execution; non-string setting values are ignored instead of crashing activation.
