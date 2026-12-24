@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.5.2] - 2026-12-24
+
+- Fixed **Publish Branch**, **Publish Current Branch**, and **Push Branch Changes** failing with `Remote 'origin' was not found` when the repository's remote is not named `origin`: publishing now resolves the target remote from the configured upstream first, then `gitBranchesPanel.remoteHosting.preferredRemote`, then `origin` if present, then the repository's sole configured remote.
+- When a repository has multiple remotes and none of them is `origin` (and no preferred remote is configured), publishing now prompts to choose the remote instead of failing with a hardcoded `origin` error.
+- When a repository has no git remote configured at all, publishing now explains that a remote must be added first and offers an **Add Remote…** action that runs the existing add-remote flow and then retries the publish automatically, instead of ending at the dead-end `Remote 'origin' was not found` error.
+- Publishing a branch with no commits yet (for example `main` in a freshly initialized repository) now reports that an initial commit must be created first instead of surfacing a raw `src refspec` push failure.
+- Improved the missing-remote error for branches whose configured upstream remote no longer exists, now suggesting how to re-add the remote or update the upstream configuration.
+
 ## [2.5.1] - 2026-12-24
 
 - Made the Hooks section always visible: it is no longer hidden when the repository has no configured local or shared hooks, so it now renders empty (collapsed) like the other sections instead of disappearing until a hook is added; it can still be hidden explicitly via `gitBranchesPanel.sections.hooks.visible` (default `true`).

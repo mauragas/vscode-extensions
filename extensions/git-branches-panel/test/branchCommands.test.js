@@ -903,6 +903,141 @@ test('publishBranch pushes the selected branch and refreshes remote state', asyn
   ]);
 });
 
+test('publishBranch offers Add Remote and retries when the repository has no remotes', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.errorSelector = () => 'Add Remote…';
+  const pushBranchCalls = [];
+  let pushAttempts = 0;
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: {
+      async checkoutBranch() {},
+      async checkoutRemoteBranch() {},
+      async createBranch() {},
+      async createBranchFromRef() {},
+      async deleteBranch() {},
+      async deleteRemoteBranch() {},
+      async getDiffFilesBetweenRefs() {
+        return [];
+      },
+      async mergeBranchIntoCurrent() {},
+      async pushBranch(repoRoot, branchName, options) {
+        pushBranchCalls.push({ repoRoot, branchName, options });
+        pushAttempts += 1;
+        if (pushAttempts === 1) {
+          const error = new Error(
+            `Cannot publish '${branchName}' because this repository has no git remote configured. Add a remote (for example 'origin') first, then try publishing again.`
+          );
+          error.name = 'NoRemoteConfiguredError';
+          error.code = 'GIT_BRANCHES_NO_REMOTE_CONFIGURED';
+          throw error;
+        }
+
+        return {
+          branchName,
+          upstreamName: `origin/${branchName}`,
+          didPull: false,
+          didPush: true,
+          publishedUpstream: true,
+        };
+      },
+      async renameBranch() {},
+      async syncBranch() {
+        return { branchName: 'main', upstreamName: 'origin/main', didPull: false, didPush: false, publishedUpstream: false };
+      },
+    },
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.publishBranch']({
+    nodeType: 'branch',
+    branchName: 'main',
+    repoRoot: '/repo',
+  });
+
+  assert.equal(pushBranchCalls.length, 2);
+  assert.deepEqual(vscodeState.executedCommands, [
+    { command: 'gitBranchesPanel.addRemote', args: [{ repoRoot: '/repo' }] },
+  ]);
+  assert.match(vscodeState.errorMessages[0].message, /no git remote configured/i);
+  assert.deepEqual(vscodeState.errorMessages[0].items, ['Add Remote…']);
+  assert.deepEqual(commandContext.state.commandErrors, []);
+  assert.deepEqual(commandContext.state.successRefreshes, [
+    {
+      message: 'sync',
+      options: { fetchRemoteState: true, forceFetchRemoteState: true },
+    },
+  ]);
+});
+
+test('publishBranch prompts for a remote and retries when the publish remote is ambiguous', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.quickPickSelector = (items) => items.find((item) => item.label === 'beta');
+  const pushBranchCalls = [];
+  let pushAttempts = 0;
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: {
+      async checkoutBranch() {},
+      async checkoutRemoteBranch() {},
+      async createBranch() {},
+      async createBranchFromRef() {},
+      async deleteBranch() {},
+      async deleteRemoteBranch() {},
+      async getDiffFilesBetweenRefs() {
+        return [];
+      },
+      async getRemoteDetails() {
+        return [
+          { name: 'alpha', fetchUrl: 'https://example.com/alpha.git', pushUrl: 'https://example.com/alpha.git' },
+          { name: 'beta', fetchUrl: 'https://example.com/beta.git', pushUrl: 'https://example.com/beta.git' },
+        ];
+      },
+      async mergeBranchIntoCurrent() {},
+      async pushBranch(repoRoot, branchName, options) {
+        pushBranchCalls.push({ repoRoot, branchName, options });
+        pushAttempts += 1;
+        if (pushAttempts === 1) {
+          const error = new Error(
+            `Cannot determine which remote to publish '${branchName}' to: this repository has multiple remotes (alpha, beta) and none of them is 'origin'.`
+          );
+          error.name = 'AmbiguousRemoteError';
+          error.code = 'GIT_BRANCHES_AMBIGUOUS_REMOTE';
+          error.availableRemotes = ['alpha', 'beta'];
+          throw error;
+        }
+
+        return {
+          branchName,
+          upstreamName: `${options.preferredRemoteName}/${branchName}`,
+          didPull: false,
+          didPush: true,
+          publishedUpstream: true,
+        };
+      },
+      async renameBranch() {},
+      async syncBranch() {
+        return { branchName: 'main', upstreamName: 'origin/main', didPull: false, didPush: false, publishedUpstream: false };
+      },
+    },
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.publishBranch']({
+    nodeType: 'branch',
+    branchName: 'main',
+    repoRoot: '/repo',
+  });
+
+  assert.equal(pushBranchCalls.length, 2);
+  assert.equal(pushBranchCalls[1].options.preferredRemoteName, 'beta');
+  assert.match(vscodeState.quickPickRequests[0].options.placeHolder, /Select a remote to publish 'main' to/);
+  assert.deepEqual(commandContext.state.commandErrors, []);
+  assert.equal(commandContext.state.successRefreshes.length, 1);
+});
+
 test('pullBranchChanges pulls the selected branch and refreshes local state', async () => {
   const vscodeState = createVscodeState();
   const validateSpy = [];

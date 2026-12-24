@@ -17,6 +17,8 @@ const test = require('node:test');
 const {
   applyStash,
   addRemote,
+  AmbiguousRemoteError,
+  NoRemoteConfiguredError,
   checkoutBranch,
   cleanRepository,
   cherryPickRef,
@@ -122,6 +124,34 @@ function createRemoteBackedRepository(t) {
   runGit(repoRoot, ['push', '-u', 'origin', 'main']);
 
   return { repoRoot, remoteRoot };
+}
+
+function createRepositoryWithBareRemotes(t, remoteNames) {
+  const repoRoot = mkdtempSync(join(tmpdir(), 'git-branches-panel-local-'));
+
+  t.after(() => {
+    rmSync(repoRoot, { recursive: true, force: true });
+  });
+
+  runGit(repoRoot, ['init', '-b', 'main']);
+  configureRepository(repoRoot);
+  commitFile(repoRoot, 'README.md', '# Test repo\n', 'Initial commit');
+
+  const remoteRoots = {};
+  for (const remoteName of remoteNames) {
+    const remoteRoot = mkdtempSync(join(tmpdir(), `git-branches-panel-${remoteName}-`));
+
+    t.after(() => {
+      rmSync(remoteRoot, { recursive: true, force: true });
+    });
+
+    runGit(remoteRoot, ['init', '--bare']);
+    runGit(remoteRoot, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+    runGit(repoRoot, ['remote', 'add', remoteName, remoteRoot]);
+    remoteRoots[remoteName] = remoteRoot;
+  }
+
+  return { repoRoot, remoteRoots };
 }
 
 function cloneRepository(t, remoteRoot) {
@@ -1734,6 +1764,73 @@ test('syncBranch rejects branches that are not tracking a remote branch yet', as
     syncBranch(repoRoot, 'feature/offline'),
     /not tracking a remote branch yet\. Publish it first\./i
   );
+});
+
+test('pushBranch publishes to the sole remote when it is not named origin', async (t) => {
+  const { repoRoot, remoteRoots } = createRepositoryWithBareRemotes(t, ['upstream']);
+
+  const pushResult = await pushBranch(repoRoot, 'main');
+
+  assert.deepEqual(pushResult, {
+    branchName: 'main',
+    upstreamName: 'upstream/main',
+    didPull: false,
+    didPush: true,
+    publishedUpstream: true,
+  });
+  assert.equal(hasRef(remoteRoots.upstream, 'refs/heads/main'), true);
+  assert.equal(runGit(repoRoot, ['rev-parse', '--abbrev-ref', 'main@{upstream}']), 'upstream/main');
+});
+
+test('pushBranch rejects with NoRemoteConfiguredError when the repository has no remotes', async (t) => {
+  const repoRoot = createTempRepository(t);
+
+  await assert.rejects(pushBranch(repoRoot, 'main'), (error) => {
+    assert.ok(error instanceof NoRemoteConfiguredError);
+    assert.equal(error.name, 'NoRemoteConfiguredError');
+    assert.match(error.message, /no git remote configured/i);
+    assert.match(error.message, /Add a remote/i);
+    return true;
+  });
+});
+
+test('pushBranch rejects with AmbiguousRemoteError when multiple remotes exist without origin', async (t) => {
+  const { repoRoot } = createRepositoryWithBareRemotes(t, ['alpha', 'beta']);
+
+  await assert.rejects(pushBranch(repoRoot, 'main'), (error) => {
+    assert.ok(error instanceof AmbiguousRemoteError);
+    assert.deepEqual([...error.availableRemotes].sort(), ['alpha', 'beta']);
+    return true;
+  });
+});
+
+test('pushBranch uses the preferred remote when multiple remotes exist without origin', async (t) => {
+  const { repoRoot, remoteRoots } = createRepositoryWithBareRemotes(t, ['alpha', 'beta']);
+
+  const pushResult = await pushBranch(repoRoot, 'main', { preferredRemoteName: 'beta' });
+
+  assert.equal(pushResult.upstreamName, 'beta/main');
+  assert.equal(pushResult.publishedUpstream, true);
+  assert.equal(hasRef(remoteRoots.beta, 'refs/heads/main'), true);
+  assert.equal(hasRef(remoteRoots.alpha, 'refs/heads/main'), false);
+});
+
+test('pushBranch rejects unborn branches that have no commits yet', async (t) => {
+  const repoRoot = mkdtempSync(join(tmpdir(), 'git-branches-panel-local-'));
+  const remoteRoot = mkdtempSync(join(tmpdir(), 'git-branches-panel-remote-'));
+
+  t.after(() => {
+    rmSync(repoRoot, { recursive: true, force: true });
+    rmSync(remoteRoot, { recursive: true, force: true });
+  });
+
+  runGit(remoteRoot, ['init', '--bare']);
+  runGit(remoteRoot, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+  runGit(repoRoot, ['init', '-b', 'main']);
+  configureRepository(repoRoot);
+  runGit(repoRoot, ['remote', 'add', 'origin', remoteRoot]);
+
+  await assert.rejects(pushBranch(repoRoot, 'main'), /has no commits yet/i);
 });
 
 test('syncBranch updates the current branch from remote changes', async (t) => {

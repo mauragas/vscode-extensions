@@ -21,6 +21,40 @@ export interface WorkingTreeStatus {
   isDirty: boolean;
 }
 
+export const NO_REMOTE_CONFIGURED_ERROR_CODE = 'GIT_BRANCHES_NO_REMOTE_CONFIGURED';
+export const AMBIGUOUS_REMOTE_ERROR_CODE = 'GIT_BRANCHES_AMBIGUOUS_REMOTE';
+
+export class NoRemoteConfiguredError extends Error {
+  readonly code = NO_REMOTE_CONFIGURED_ERROR_CODE;
+  readonly branchName: string;
+
+  constructor(branchName: string) {
+    super(
+      `Cannot publish '${branchName}' because this repository has no git remote configured. ` +
+        `Add a remote (for example 'origin') first, then try publishing again.`
+    );
+    this.name = 'NoRemoteConfiguredError';
+    this.branchName = branchName;
+  }
+}
+
+export class AmbiguousRemoteError extends Error {
+  readonly code = AMBIGUOUS_REMOTE_ERROR_CODE;
+  readonly branchName: string;
+  readonly availableRemotes: readonly string[];
+
+  constructor(branchName: string, availableRemotes: readonly string[]) {
+    super(
+      `Cannot determine which remote to publish '${branchName}' to: this repository has multiple remotes ` +
+        `(${availableRemotes.join(', ')}) and none of them is 'origin'. ` +
+        `Set an upstream for the branch or configure 'gitBranchesPanel.remoteHosting.preferredRemote'.`
+    );
+    this.name = 'AmbiguousRemoteError';
+    this.branchName = branchName;
+    this.availableRemotes = availableRemotes;
+  }
+}
+
 export interface GitOperationState {
   inProgress: boolean;
   type?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'sequencer';
@@ -87,7 +121,22 @@ export async function ensureRemoteExists(
   try {
     await runGit(repoRoot, ['remote', 'get-url', remoteName]);
   } catch {
-    throw new Error(`Remote '${remoteName}' was not found.`);
+    throw new Error(
+      `Remote '${remoteName}' was not found. ` +
+        `Add it with 'git remote add ${remoteName} <url>' or update the branch's upstream configuration.`
+    );
+  }
+}
+
+export async function listRemoteNames(repoRoot: string): Promise<string[]> {
+  try {
+    const { stdout } = await runGit(repoRoot, ['remote']);
+    return stdout
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
   }
 }
 
