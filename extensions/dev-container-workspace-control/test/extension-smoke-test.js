@@ -8,7 +8,7 @@ const extension = require('../extension.js');
 const vscodeMock = require('vscode');
 
 // Sequential: cases mutate shared mock state (workspace folders, config).
-describe('workspace-control smoke', { concurrency: false }, () => {
+describe('dev-container-workspace-control smoke', { concurrency: false }, () => {
 
 test('synchronous helper assertions', () => {
 assert.equal(typeof extension.activate, 'function');
@@ -442,7 +442,7 @@ test('visible debug entries and companion VSIX resolution', async () => {
         // Both must be found, with the dist copy taking precedence.
         assert.equal(typeof extension.__test.getHostControlExtensionSourceMetadata, 'function');
 
-        const companionFixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-control-companion-'));
+        const companionFixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-container-workspace-control-companion-'));
 
         try {
             const consumingWorkspacePath = path.join(companionFixtureRoot, 'consuming');

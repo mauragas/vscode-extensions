@@ -15,15 +15,15 @@
       "preLaunchTask": "build:git-branches-panel"
     },
     {
-      "name": "Run Workspace Control",
+      "name": "Run Dev Container Workspace Control",
       "type": "extensionHost",
       "request": "launch",
       "args": [
-        "--extensionDevelopmentPath=${workspaceFolder}/extensions/workspace-control",
+        "--extensionDevelopmentPath=${workspaceFolder}/extensions/dev-container-workspace-control",
         "${workspaceFolder}"
       ],
       "outFiles": [
-        "${workspaceFolder}/extensions/workspace-control/extension.js"
+        "${workspaceFolder}/extensions/dev-container-workspace-control/extension.js"
       ]
     },
     {

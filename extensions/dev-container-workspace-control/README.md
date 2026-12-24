@@ -1,6 +1,6 @@
-# Workspace Control
+# Dev Container Workspace Control
 
-`Workspace Control` is the workspace-side extension that coordinates the Workspace developer experience inside VS Code. It starts approved MCP servers, tracks integrated browser tabs, writes runtime-state snapshots, launches the full stack, and hands Android-only work over to the host-side companion extension when the dev container cannot perform that work itself.
+`Dev Container Workspace Control` is the workspace-side extension that coordinates the Workspace developer experience inside VS Code. It starts approved MCP servers, tracks integrated browser tabs, writes runtime-state snapshots, launches the full stack, and hands Android-only work over to the host-side companion extension when the dev container cannot perform that work itself.
 
 ## Where this extension runs
 
@@ -26,7 +26,7 @@ Only the primary (first) workspace folder is used; multi-root workspaces are not
 ```mermaid
 flowchart LR
   subgraph Remote["Dev Container / Installed"]
-    WorkspaceExtension["karolis-mauragas.workspace-control<br/>workspace extension"]
+    WorkspaceExtension["karolis-mauragas.dev-container-workspace-control<br/>workspace extension"]
     RuntimeState[".vscode/.runtime-state<br/>full-stack.json<br/>browser-tabs.json<br/>workspace-managed-launches/"]
     Launches["Debug launch commands<br/>Full Stack / Reuse Tabs / Android"]
     AndroidTask["workspace-android<br/>CustomExecution task provider"]
@@ -48,7 +48,7 @@ flowchart LR
 
 In plain English:
 
-- `karolis-mauragas.workspace-control` lives with the remote workspace in the dev container.
+- `karolis-mauragas.dev-container-workspace-control` lives with the remote workspace in the dev container.
 - It can launch debug configurations and inspect workspace state directly.
 - When an operation must happen outside the dev container, it routes the call to the host-side `karolis-mauragas.dev-container-host-control` extension.
 - Integrated browser tabs stay on the Local VS Code host, but their state is written into `.vscode/.runtime-state/browser-tabs.json` for reuse decisions.
@@ -58,7 +58,7 @@ In plain English:
 ```mermaid
 sequenceDiagram
   participant VSCode as VS Code startup
-  participant WorkspaceExtension as karolis-mauragas.workspace-control
+  participant WorkspaceExtension as karolis-mauragas.dev-container-workspace-control
   participant Mcp as MCP servers
   participant RuntimeState as .vscode/.runtime-state
   participant Launches as Debug configurations
@@ -83,7 +83,7 @@ This is why the extension waits for startup and workspace trust before it does a
 ```mermaid
 sequenceDiagram
   participant Task as preLaunchTask / workspace-android
-  participant WorkspaceExtension as karolis-mauragas.workspace-control
+  participant WorkspaceExtension as karolis-mauragas.dev-container-workspace-control
   participant HostExtension as karolis-mauragas.dev-container-host-control
   participant AndroidHost as Host adb + emulator
 
@@ -112,15 +112,15 @@ For the advanced launch below, the workspace extension also persists the chosen 
 
 | Command                                                    | Purpose                                                                                       |
 | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `Workspace Control: Start Exact Debug Entry…`              | Start a visible VS Code debug entry by exact name using the same launch path as Run and Debug |
-| `Workspace Control: Start Full Stack`                      | Launch the standard full-stack debug flow                                                     |
-| `Workspace Control: Start Full Stack (Reuse Browser Tabs)` | Launch while preserving already-open integrated browser tabs                                  |
-| `Workspace Control: Open Existing Full Stack Browser Tabs` | Open the dashboard and web tabs without starting a new full-stack launch                      |
-| `Workspace Control: Start Full Stack + Android`            | Launch the full stack and ask the host-side Android companion to start an emulator if needed  |
-| `Workspace Control: Install Built Android App`             | Ask the host-side Android companion to install and launch the current built APK               |
-| `Workspace Control: Capture Android App Logs`              | Ask the host-side Android companion to capture an `adb logcat` snapshot for the current app   |
+| `Dev Container Workspace Control: Start Exact Debug Entry…`              | Start a visible VS Code debug entry by exact name using the same launch path as Run and Debug |
+| `Dev Container Workspace Control: Start Full Stack`                      | Launch the standard full-stack debug flow                                                     |
+| `Dev Container Workspace Control: Start Full Stack (Reuse Browser Tabs)` | Launch while preserving already-open integrated browser tabs                                  |
+| `Dev Container Workspace Control: Open Existing Full Stack Browser Tabs` | Open the dashboard and web tabs without starting a new full-stack launch                      |
+| `Dev Container Workspace Control: Start Full Stack + Android`            | Launch the full stack and ask the host-side Android companion to start an emulator if needed  |
+| `Dev Container Workspace Control: Install Built Android App`             | Ask the host-side Android companion to install and launch the current built APK               |
+| `Dev Container Workspace Control: Capture Android App Logs`              | Ask the host-side Android companion to capture an `adb logcat` snapshot for the current app   |
 
-`Workspace Control: Start Exact Debug Entry…` is the click-parity surface: it resolves a visible debug entry from the workspace `launch` settings and starts that exact named entry through VS Code's debug service without any extra health checks or rerouting.
+`Dev Container Workspace Control: Start Exact Debug Entry…` is the click-parity surface: it resolves a visible debug entry from the workspace `launch` settings and starts that exact named entry through VS Code's debug service without any extra health checks or rerouting.
 
 The full-stack commands remain status-aware helpers: if the stack is already healthy, they reopen missing integrated browser tabs or return a no-op success instead of launching a duplicate full-stack session. Use them for workspace-managed orchestration convenience, not when you need the exact behavior of clicking a Run and Debug entry.
 
@@ -208,11 +208,11 @@ This extension requires VS Code `^1.111.0`.
 This extension is normally copied into the remote extension host by the consuming workspace's dev container lifecycle (see above), not installed from a VSIX on the local machine. To package it anyway — for testing in a plain VS Code window or a different remote setup — run from the repository root:
 
 ```bash
-npm run package:workspace-control
-code --install-extension extensions/workspace-control/workspace-control-<version>.vsix --force
+npm run package:dev-container-workspace-control
+code --install-extension extensions/dev-container-workspace-control/dev-container-workspace-control-<version>.vsix --force
 ```
 
-This writes `extensions/workspace-control/workspace-control-<version>.vsix` (for example `workspace-control-0.2.1.vsix` at the time of writing; the file name has no publisher prefix). From this extension folder directly, `npm run package` does the same. `npm run package` at the repository root builds all three extensions' VSIX files.
+This writes `extensions/dev-container-workspace-control/dev-container-workspace-control-<version>.vsix` (for example `dev-container-workspace-control-0.2.1.vsix` at the time of writing; the file name has no publisher prefix). From this extension folder directly, `npm run package` does the same. `npm run package` at the repository root builds all three extensions' VSIX files.
 
 ## If the README still does not show up
 
