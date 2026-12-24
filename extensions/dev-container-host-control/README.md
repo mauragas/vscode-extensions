@@ -7,7 +7,7 @@
 - **Extension kind:** `ui`
 - **Shows up in Extensions:** `Local / Installed`
 - **Installed by:** a packaged `.vsix` installed on the local host (see Installation below)
-- **Used by:** the local Command Palette for worktree-based dev-container opens, the workspace-side `karolis-mauragas.workspace-control` extension, the `workspace-android` custom task flow, and language-model tools that need host Android operations
+- **Used by:** the local Command Palette for worktree-based dev-container opens, the workspace-side `mauragas.dev-container-workspace-control` extension, the `workspace-android` custom task flow, and language-model tools that need host Android operations
 
 This extension exists because some workflows must happen before or outside the dev container. It operates on the primary (first) workspace folder; multi-root workspaces are not supported for the worktree picker or the Android build-metadata flows. Host Git worktree creation must happen against the host checkout before VS Code opens the selected folder in a container. Android emulator and host adb operations also need to live outside the container on the Local VS Code host.
 
@@ -16,13 +16,13 @@ This extension exists because some workflows must happen before or outside the d
 ```mermaid
 flowchart LR
   subgraph Remote["Dev Container / Installed"]
-    WorkspaceExtension["karolis-mauragas.workspace-control<br/>workspace extension"]
+    WorkspaceExtension["mauragas.dev-container-workspace-control<br/>workspace extension"]
     ContainerTask["workspace-android task<br/>and language-model tools"]
     ContainerAdb["Container adb client"]
   end
 
   subgraph Local["Local / Installed"]
-    HostExtension["karolis-mauragas.dev-container-host-control<br/>ui extension"]
+    HostExtension["mauragas.dev-container-host-control<br/>ui extension"]
     HostAdb["Host adb server"]
     Emulator["Android emulator / AVD"]
     SdkTools["Android SDK tools<br/>avdmanager / emulator"]
@@ -79,8 +79,8 @@ The picker refuses to run from an already-open remote dev-container workspace be
 ```mermaid
 sequenceDiagram
   participant Task as preLaunchTask / language-model tool
-  participant WorkspaceExtension as karolis-mauragas.workspace-control
-  participant HostExtension as karolis-mauragas.dev-container-host-control
+  participant WorkspaceExtension as mauragas.dev-container-workspace-control
+  participant HostExtension as mauragas.dev-container-host-control
   participant AndroidHost as Host adb + emulator
   participant DevContainer as Dev container adb client
 
@@ -137,7 +137,7 @@ npm run package:dev-container-host-control
 code --install-extension extensions/dev-container-host-control/dev-container-host-control-<version>.vsix --force
 ```
 
-A consuming workspace can also automate the same steps: its dev container lifecycle can package the VSIX during `postCreateCommand`, and the `karolis-mauragas.workspace-control` workspace extension can then install that VSIX through the VS Code API on the **local** host when a workflow asks for the companion. That helper resolves this extension's manifest from a sibling `vscode-extensions` checkout (`../vscode-extensions/extensions/dev-container-host-control/package.json`) first, then the legacy vendored `.devcontainer/vscode-extensions/` layout, and looks for the versioned VSIX in the consuming repo's `.devcontainer/dist/`, next to this extension's `package.json`, and in the vscode-extensions repo root — so the packaged VSIX version must match the sibling checkout. Automatic installs ask the user for confirmation and never downgrade an installed newer version; see the Workspace Control README for details.
+A consuming workspace can also automate the same steps: its dev container lifecycle can package the VSIX during `postCreateCommand`, and the `mauragas.dev-container-workspace-control` workspace extension can then install that VSIX through the VS Code API on the **local** host when a workflow asks for the companion. That helper resolves this extension's manifest from a sibling `vscode-extensions` checkout (`../vscode-extensions/extensions/dev-container-host-control/package.json`) first, then the legacy vendored `.devcontainer/vscode-extensions/` layout, and looks for the versioned VSIX in the consuming repo's `.devcontainer/dist/`, next to this extension's `package.json`, and in the vscode-extensions repo root — so the packaged VSIX version must match the sibling checkout. Automatic installs ask the user for confirmation and never downgrade an installed newer version; see the Dev Container Workspace Control README for details.
 
 ## What you can do with it
 
@@ -237,7 +237,7 @@ Unlike the workspace extension, this extension is delivered as a packaged VSIX, 
 
 If VS Code still opens an older extension entry, reinstall the current VSIX. After reinstalling, the extension details should show:
 
-- **Identifier:** `karolis-mauragas.dev-container-host-control`
+- **Identifier:** `mauragas.dev-container-host-control`
 - **Display name:** `Dev Container Host Control`
 
 ## Updating the companion extension

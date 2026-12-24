@@ -27,7 +27,7 @@ on:
         description: Extension to publish to the Visual Studio Marketplace
         type: choice
         options:
-          - workspace-control
+          - dev-container-workspace-control
           - dev-container-host-control
           - both
         default: both
@@ -55,15 +55,15 @@ jobs:
         with:
           node-version: 22
 
-      - name: Lint and test Workspace Control
-        if: inputs.target == 'workspace-control' || inputs.target == 'both'
+      - name: Lint and test Dev Container Workspace Control
+        if: inputs.target == 'dev-container-workspace-control' || inputs.target == 'both'
         run: |
-          npm run lint:workspace-control
-          npm run test:workspace-control
+          npm run lint:dev-container-workspace-control
+          npm run test:dev-container-workspace-control
 
-      - name: Publish Workspace Control
-        if: inputs.target == 'workspace-control' || inputs.target == 'both'
-        working-directory: extensions/workspace-control
+      - name: Publish Dev Container Workspace Control
+        if: inputs.target == 'dev-container-workspace-control' || inputs.target == 'both'
+        working-directory: extensions/dev-container-workspace-control
         run: npx -y @vscode/vsce@4.1.1 publish --oidc
 
       - name: Lint and test Dev Container Host Control

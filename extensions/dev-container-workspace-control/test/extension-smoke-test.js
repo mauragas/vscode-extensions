@@ -8,7 +8,7 @@ const extension = require('../extension.js');
 const vscodeMock = require('vscode');
 
 // Sequential: cases mutate shared mock state (workspace folders, config).
-describe('workspace-control smoke', { concurrency: false }, () => {
+describe('dev-container-workspace-control smoke', { concurrency: false }, () => {
 
 test('synchronous helper assertions', () => {
 assert.equal(typeof extension.activate, 'function');
@@ -44,12 +44,12 @@ assert.equal(typeof extension.__test.buildHostControlVsixCandidatePaths, 'functi
 assert.deepEqual(
     extension.__test.buildHostControlVsixCandidatePaths('/ws', '/sibling/extensions/dev-container-host-control', '1.2.3'),
     [
-        path.join('/ws', '.devcontainer', 'dist', 'karolis-mauragas.dev-container-host-control-1.2.3.vsix'),
+        path.join('/ws', '.devcontainer', 'dist', 'mauragas.dev-container-host-control-1.2.3.vsix'),
         path.join('/ws', '.devcontainer', 'dist', 'dev-container-host-control-1.2.3.vsix'),
         path.join('/sibling/extensions/dev-container-host-control', 'dev-container-host-control-1.2.3.vsix'),
-        path.join('/sibling/extensions/dev-container-host-control', 'karolis-mauragas.dev-container-host-control-1.2.3.vsix'),
+        path.join('/sibling/extensions/dev-container-host-control', 'mauragas.dev-container-host-control-1.2.3.vsix'),
         path.join('/sibling', 'dev-container-host-control-1.2.3.vsix'),
-        path.join('/sibling', 'karolis-mauragas.dev-container-host-control-1.2.3.vsix'),
+        path.join('/sibling', 'mauragas.dev-container-host-control-1.2.3.vsix'),
     ],
 );
 
@@ -442,7 +442,7 @@ test('visible debug entries and companion VSIX resolution', async () => {
         // Both must be found, with the dist copy taking precedence.
         assert.equal(typeof extension.__test.getHostControlExtensionSourceMetadata, 'function');
 
-        const companionFixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-control-companion-'));
+        const companionFixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-container-workspace-control-companion-'));
 
         try {
             const consumingWorkspacePath = path.join(companionFixtureRoot, 'consuming');
@@ -464,7 +464,7 @@ test('visible debug entries and companion VSIX resolution', async () => {
 
             const distDirectoryPath = path.join(consumingWorkspacePath, '.devcontainer', 'dist');
             fs.mkdirSync(distDirectoryPath, { recursive: true });
-            const prefixedDistVsixPath = path.join(distDirectoryPath, 'karolis-mauragas.dev-container-host-control-9.9.9.vsix');
+            const prefixedDistVsixPath = path.join(distDirectoryPath, 'mauragas.dev-container-host-control-9.9.9.vsix');
             fs.writeFileSync(prefixedDistVsixPath, 'fake vsix');
 
             const distMetadata = await extension.__test.getHostControlExtensionSourceMetadata(outputChannel);

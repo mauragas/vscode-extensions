@@ -1,9 +1,9 @@
 {
-  "name": "workspace-control",
-  "displayName": "Workspace Control",
+  "name": "dev-container-workspace-control",
+  "displayName": "Dev Container Workspace Control",
   "description": "Coordinates MCP autostart, integrated browser tab tracking, and full-stack debug launches for a VS Code workspace.",
-  "version": "0.2.1",
-  "publisher": "karolis-mauragas",
+  "version": "0.2.2",
+  "publisher": "mauragas",
   "author": "Karolis Mauragas",
   "license": "MIT",
   "pricing": "Free",
@@ -22,7 +22,7 @@
     },
     "virtualWorkspaces": false
   },
-  "homepage": "https://github.com/mauragas/vscode-extensions/tree/main/extensions/workspace-control",
+  "homepage": "https://github.com/mauragas/vscode-extensions/tree/main/extensions/dev-container-workspace-control",
   "bugs": {
     "url": "https://github.com/mauragas/vscode-extensions/issues"
   },
@@ -58,44 +58,44 @@
     "lint": "node --check extension.js && node --check test/extension-smoke-test.js && node --check test/mocks/vscode.js && node --check test/run-smoke-test.js",
     "test": "node test/run-smoke-test.js",
     "package": "npx -y @vscode/vsce@4.1.1 package",
-    "package:workspace-control": "npm run package"
+    "package:dev-container-workspace-control": "npm run package"
   },
   "contributes": {
     "commands": [
       {
         "command": "workspaceControl.startFullStack",
         "title": "Start Full Stack",
-        "category": "Workspace Control"
+        "category": "Dev Container Workspace Control"
       },
       {
         "command": "workspaceControl.startFullStackReusingBrowserTabs",
         "title": "Start Full Stack (Reuse Browser Tabs)",
-        "category": "Workspace Control"
+        "category": "Dev Container Workspace Control"
       },
       {
         "command": "workspaceControl.openExistingFullStack",
         "title": "Open Existing Full Stack Browser Tabs",
-        "category": "Workspace Control"
+        "category": "Dev Container Workspace Control"
       },
       {
         "command": "workspaceControl.startNamedDebugEntry",
         "title": "Start Exact Debug Entry\u2026",
-        "category": "Workspace Control"
+        "category": "Dev Container Workspace Control"
       },
       {
         "command": "workspaceControl.startFullStackWithAndroid",
         "title": "Start Full Stack + Android",
-        "category": "Workspace Control"
+        "category": "Dev Container Workspace Control"
       },
       {
         "command": "workspaceControl.installBuiltAndroidApp",
         "title": "Install Built Android App",
-        "category": "Workspace Control"
+        "category": "Dev Container Workspace Control"
       },
       {
         "command": "workspaceControl.captureAndroidAppLogs",
         "title": "Capture Android App Logs",
-        "category": "Workspace Control"
+        "category": "Dev Container Workspace Control"
       }
     ],
     "languageModelTools": [
@@ -223,7 +223,7 @@
       }
     ],
     "configuration": {
-      "title": "Workspace Control",
+      "title": "Dev Container Workspace Control",
       "properties": {
         "workspaceControl.autoLaunch.fullStackOnStartup": {
           "type": "boolean",
@@ -241,7 +241,7 @@
           "items": {
             "type": "string"
           },
-          "markdownDescription": "Workspace MCP server names that Workspace Control should start automatically after VS Code finishes opening a trusted workspace."
+          "markdownDescription": "Workspace MCP server names that Dev Container Workspace Control should start automatically after VS Code finishes opening a trusted workspace."
         }
       }
     },
@@ -275,6 +275,6 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/mauragas/vscode-extensions",
-    "directory": "extensions/workspace-control"
+    "directory": "extensions/dev-container-workspace-control"
   }
 }

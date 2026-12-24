@@ -20,8 +20,8 @@ jobs:
         include:
           - name: git-branches-panel
             dir: extensions/git-branches-panel
-          - name: workspace-control
-            dir: extensions/workspace-control
+          - name: dev-container-workspace-control
+            dir: extensions/dev-container-workspace-control
           - name: dev-container-host-control
             dir: extensions/dev-container-host-control
     steps:

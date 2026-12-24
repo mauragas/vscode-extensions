@@ -31,9 +31,9 @@ export default [
   {
     // Plain-JavaScript helper extensions (no TS build step) and their tests.
     files: [
-      'extensions/workspace-control/extension.js',
+      'extensions/dev-container-workspace-control/extension.js',
       'extensions/dev-container-host-control/extension.js',
-      'extensions/workspace-control/test/**/*.js',
+      'extensions/dev-container-workspace-control/test/**/*.js',
       'extensions/dev-container-host-control/test/**/*.js',
     ],
     languageOptions: {

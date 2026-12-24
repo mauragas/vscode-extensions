@@ -32,7 +32,7 @@ const fullStackRuntimeStateFileName = 'full-stack.json';
 const browserTabStateFileName = 'browser-tabs.json';
 const androidAdbBridgeRuntimeStateFileName = 'android-adb.json';
 const androidLogcatRuntimeStateFileName = 'android-logcat.txt';
-const browserTabStateWriterSource = 'extension:karolis-mauragas.workspace-control';
+const browserTabStateWriterSource = 'extension:mauragas.dev-container-workspace-control';
 const browserTabStateRefreshDelayMilliseconds = 250;
 const endpointReadinessTimeoutMilliseconds = 1000;
 const defaultDashboardAddress = 'http://localhost:15077';
@@ -1450,7 +1450,7 @@ function ensureTrustedWorkspace(outputChannel) {
         return true;
     }
 
-    const message = 'Trust the workspace before using Workspace Control commands.';
+    const message = 'Trust the workspace before using Dev Container Workspace Control commands.';
     outputChannel.appendLine(message);
     vscode.window.showWarningMessage(message);
     return false;
@@ -1462,7 +1462,7 @@ async function startNamedDebugConfiguration(outputChannel, commandIdentifier, de
             commandIdentifier,
             debugConfigurationName,
             false,
-            'Trust the workspace before using Workspace Control commands.',
+            'Trust the workspace before using Dev Container Workspace Control commands.',
             'workspace-not-trusted');
     }
 
@@ -1608,7 +1608,7 @@ const workspaceAndroidTaskType = 'workspace-android';
 const workspaceBrowserTaskType = 'workspace-browser';
 
 // Command IDs for the UI-kind dev-container-host-control extension.
-const hostControlExtensionId = 'karolis-mauragas.dev-container-host-control';
+const hostControlExtensionId = 'mauragas.dev-container-host-control';
 const startEmulatorIfNeededCommandId = 'devContainerHostControl.startEmulatorIfNeeded';
 const installBuiltAndroidAppCommandId = 'devContainerHostControl.installBuiltAndroidApp';
 const captureAndroidAppLogsCommandId = 'devContainerHostControl.captureAndroidAppLogs';
@@ -1699,7 +1699,7 @@ async function readHostControlCompanionVersion(packageJsonPath, outputChannel) {
 // with the publisher prefix, so accept both file names in both locations.
 function buildHostControlVsixCandidatePaths(workspaceRootPath, extensionDirectoryPath, version) {
     const plainVsixFileName = `dev-container-host-control-${version}.vsix`;
-    const prefixedVsixFileName = `karolis-mauragas.${plainVsixFileName}`;
+    const prefixedVsixFileName = `mauragas.${plainVsixFileName}`;
     const extensionRepositoryRootPath = path.join(extensionDirectoryPath, '..', '..');
 
     return [...new Set([
@@ -1887,7 +1887,7 @@ async function tryInstallOrUpdateHostControlExtension(writeEmitter, outputChanne
 
 function assertTrustedWorkspaceForHostRoutedWork() {
     if (!vscode.workspace.isTrusted) {
-        throw new Error('Trust the workspace before using Workspace Control Android host workflows.');
+        throw new Error('Trust the workspace before using Dev Container Workspace Control Android host workflows.');
     }
 }
 
@@ -3091,7 +3091,7 @@ function registerLanguageModelTools(context, outputChannel) {
 }
 
 function activate(context) {
-    const outputChannel = vscode.window.createOutputChannel('Workspace Control');
+    const outputChannel = vscode.window.createOutputChannel('Dev Container Workspace Control');
     context.subscriptions.push(outputChannel);
 
     registerCommands(context, outputChannel);
