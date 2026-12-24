@@ -212,7 +212,7 @@ npm run package:dev-container-workspace-control
 code --install-extension extensions/dev-container-workspace-control/dev-container-workspace-control-<version>.vsix --force
 ```
 
-This writes `extensions/dev-container-workspace-control/dev-container-workspace-control-<version>.vsix` (for example `dev-container-workspace-control-0.2.1.vsix` at the time of writing; the file name has no publisher prefix). From this extension folder directly, `npm run package` does the same. `npm run package` at the repository root builds all three extensions' VSIX files.
+This writes `extensions/dev-container-workspace-control/dev-container-workspace-control-<version>.vsix` (for example `dev-container-workspace-control-0.2.2.vsix` at the time of writing; the file name has no publisher prefix). From this extension folder directly, `npm run package` does the same. `npm run package` at the repository root builds all three extensions' VSIX files.
 
 ## If the README still does not show up
 

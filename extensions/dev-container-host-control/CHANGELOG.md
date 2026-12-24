@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.3.2] - 2026-12-24
 
 - Shortened the publisher handle to `mauragas` before the first Marketplace publication; the extension ID is now `mauragas.dev-container-host-control` and the workspace companion ID is `mauragas.dev-container-workspace-control`.
 

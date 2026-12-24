@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.2.2] - 2026-12-24
 
 - Renamed the extension from `workspace-control` to `dev-container-workspace-control` (display name "Dev Container Workspace Control") because the name `workspace-control` already exists on the Visual Studio Marketplace under another publisher. Command IDs (`workspaceControl.*`), settings (`workspaceControl.*`), language-model tool names, and the `workspace-android`/`workspace-browser` task types are unchanged, so consuming workspaces do not need to update their settings or tasks.
 - Shortened the publisher handle to `mauragas` before the first Marketplace publication; the extension ID is now `mauragas.dev-container-workspace-control` and the host companion ID is `mauragas.dev-container-host-control`.
