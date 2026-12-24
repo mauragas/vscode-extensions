@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.3] - 2026-12-24
+
+- New icon paired with Dev Container Host Control: both extensions now share the same dark rounded tile and corner badge — teal with an arrow pointing into the workspace here, orange with an arrow pointing out to the host there — so the companion relationship is visible in the Extensions list. The `W` glyph with yellow peak dots is retained.
+
 ## [0.2.2] - 2026-12-24
 
 - Renamed the extension from `workspace-control` to `dev-container-workspace-control` (display name "Dev Container Workspace Control") because the name `workspace-control` already exists on the Visual Studio Marketplace under another publisher. Command IDs (`workspaceControl.*`), settings (`workspaceControl.*`), language-model tool names, and the `workspace-android`/`workspace-browser` task types are unchanged, so consuming workspaces do not need to update their settings or tasks.
