@@ -32,7 +32,7 @@ const fullStackRuntimeStateFileName = 'full-stack.json';
 const browserTabStateFileName = 'browser-tabs.json';
 const androidAdbBridgeRuntimeStateFileName = 'android-adb.json';
 const androidLogcatRuntimeStateFileName = 'android-logcat.txt';
-const browserTabStateWriterSource = 'extension:mauragas.dev-container-workspace-control';
+const browserTabStateWriterSource = 'extension:karolis-mauragas.dev-container-workspace-control';
 const browserTabStateRefreshDelayMilliseconds = 250;
 const endpointReadinessTimeoutMilliseconds = 1000;
 const defaultDashboardAddress = 'http://localhost:15077';
@@ -1608,7 +1608,7 @@ const workspaceAndroidTaskType = 'workspace-android';
 const workspaceBrowserTaskType = 'workspace-browser';
 
 // Command IDs for the UI-kind dev-container-host-control extension.
-const hostControlExtensionId = 'mauragas.dev-container-host-control';
+const hostControlExtensionId = 'karolis-mauragas.dev-container-host-control';
 const startEmulatorIfNeededCommandId = 'devContainerHostControl.startEmulatorIfNeeded';
 const installBuiltAndroidAppCommandId = 'devContainerHostControl.installBuiltAndroidApp';
 const captureAndroidAppLogsCommandId = 'devContainerHostControl.captureAndroidAppLogs';
@@ -1699,7 +1699,7 @@ async function readHostControlCompanionVersion(packageJsonPath, outputChannel) {
 // with the publisher prefix, so accept both file names in both locations.
 function buildHostControlVsixCandidatePaths(workspaceRootPath, extensionDirectoryPath, version) {
     const plainVsixFileName = `dev-container-host-control-${version}.vsix`;
-    const prefixedVsixFileName = `mauragas.${plainVsixFileName}`;
+    const prefixedVsixFileName = `karolis-mauragas.${plainVsixFileName}`;
     const extensionRepositoryRootPath = path.join(extensionDirectoryPath, '..', '..');
 
     return [...new Set([
