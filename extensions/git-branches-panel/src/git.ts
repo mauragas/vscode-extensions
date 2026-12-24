@@ -8,6 +8,7 @@ export {
   getRepoRoot,
   getWorkingTreeStatus,
   listRemoteNames,
+  readGitConfig,
 } from './git/shared';
 
 export * from './git/branchGit';

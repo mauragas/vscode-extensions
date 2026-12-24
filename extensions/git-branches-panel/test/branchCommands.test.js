@@ -9,6 +9,9 @@ function loadFresh(modulePath, mocks) {
   // branchCommands delegates checkout hooks to checkoutHooks;
   // reload it too so each test binds its own vscode/git mocks.
   delete require.cache[require.resolve('../out/commands/checkoutHooks.js')];
+  // branchCommands delegates add-remote prompts to remoteCommands;
+  // reload it too so each test binds its own vscode/git mocks.
+  delete require.cache[require.resolve('../out/commands/remoteCommands.js')];
 
   Module._load = function mockLoad(request, parent, isMain) {
     if (Object.prototype.hasOwnProperty.call(mocks, request)) {
@@ -903,16 +906,20 @@ test('publishBranch pushes the selected branch and refreshes remote state', asyn
   ]);
 });
 
-test('publishBranch offers Add Remote and retries when the repository has no remotes', async () => {
+test('publishBranch adds a remote up front and then publishes when the repository has no remotes', async () => {
   const vscodeState = createVscodeState();
-  vscodeState.errorSelector = () => 'Add Remote…';
+  vscodeState.warningResponses = ['Add Remote…'];
+  vscodeState.inputBoxResponse = 'origin';
   const pushBranchCalls = [];
-  let pushAttempts = 0;
+  const addRemoteCalls = [];
 
   const { commandContext } = createBranchCommandsModule({
     vscodeState,
     validateSpy: [],
     gitMock: {
+      async addRemote(repoRoot, remoteName, remoteUrl) {
+        addRemoteCalls.push({ repoRoot, remoteName, remoteUrl });
+      },
       async checkoutBranch() {},
       async checkoutRemoteBranch() {},
       async createBranch() {},
@@ -922,19 +929,15 @@ test('publishBranch offers Add Remote and retries when the repository has no rem
       async getDiffFilesBetweenRefs() {
         return [];
       },
+      async getRemoteDetails() {
+        return [];
+      },
+      async getRemotes() {
+        return [];
+      },
       async mergeBranchIntoCurrent() {},
       async pushBranch(repoRoot, branchName, options) {
         pushBranchCalls.push({ repoRoot, branchName, options });
-        pushAttempts += 1;
-        if (pushAttempts === 1) {
-          const error = new Error(
-            `Cannot publish '${branchName}' because this repository has no git remote configured. Add a remote (for example 'origin') first, then try publishing again.`
-          );
-          error.name = 'NoRemoteConfiguredError';
-          error.code = 'GIT_BRANCHES_NO_REMOTE_CONFIGURED';
-          throw error;
-        }
-
         return {
           branchName,
           upstreamName: `origin/${branchName}`,
@@ -956,19 +959,75 @@ test('publishBranch offers Add Remote and retries when the repository has no rem
     repoRoot: '/repo',
   });
 
-  assert.equal(pushBranchCalls.length, 2);
-  assert.deepEqual(vscodeState.executedCommands, [
-    { command: 'gitBranchesPanel.addRemote', args: [{ repoRoot: '/repo' }] },
-  ]);
-  assert.match(vscodeState.errorMessages[0].message, /no git remote configured/i);
-  assert.deepEqual(vscodeState.errorMessages[0].items, ['Add Remote…']);
+  assert.equal(vscodeState.warningMessages[0].options.modal, true);
+  assert.match(vscodeState.warningMessages[0].message, /no git remote configured/i);
+  assert.deepEqual(vscodeState.warningMessages[0].items, ['Add Remote…', 'Cancel']);
+  assert.deepEqual(addRemoteCalls, [{ repoRoot: '/repo', remoteName: 'origin', remoteUrl: 'origin' }]);
+  assert.deepEqual(vscodeState.executedCommands, []);
+  assert.equal(pushBranchCalls.length, 1);
   assert.deepEqual(commandContext.state.commandErrors, []);
-  assert.deepEqual(commandContext.state.successRefreshes, [
-    {
-      message: 'sync',
-      options: { fetchRemoteState: true, forceFetchRemoteState: true },
+  assert.deepEqual(commandContext.state.successRefreshes.at(-1), {
+    message: 'sync',
+    options: { fetchRemoteState: true, forceFetchRemoteState: true },
+  });
+});
+
+test('publishBranch stops before pushing a branch with no commits and offers Source Control', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.errorSelector = () => 'Open Source Control';
+  const pushBranchCalls = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: {
+      async checkoutBranch() {},
+      async checkoutRemoteBranch() {},
+      async createBranch() {},
+      async createBranchFromRef() {},
+      async deleteBranch() {},
+      async deleteRemoteBranch() {},
+      async getBranches() {
+        return [{ name: 'main', isCurrent: true, scope: 'local', lastCommit: '', lastCommitDate: '' }];
+      },
+      async getDiffFilesBetweenRefs() {
+        return [];
+      },
+      async getRemoteDetails() {
+        return [
+          { name: 'origin', fetchUrl: 'https://example.com/repo.git', pushUrl: 'https://example.com/repo.git' },
+        ];
+      },
+      async mergeBranchIntoCurrent() {},
+      async pushBranch(repoRoot, branchName, options) {
+        pushBranchCalls.push({ repoRoot, branchName, options });
+        return {
+          branchName,
+          upstreamName: `origin/${branchName}`,
+          didPull: false,
+          didPush: true,
+          publishedUpstream: true,
+        };
+      },
+      async renameBranch() {},
+      async syncBranch() {
+        return { branchName: 'main', upstreamName: 'origin/main', didPull: false, didPush: false, publishedUpstream: false };
+      },
     },
-  ]);
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.publishBranch']({
+    nodeType: 'branch',
+    branchName: 'main',
+    repoRoot: '/repo',
+  });
+
+  assert.equal(pushBranchCalls.length, 0);
+  assert.match(vscodeState.errorMessages[0].message, /has no commits yet/i);
+  assert.deepEqual(vscodeState.errorMessages[0].items, ['Open Source Control']);
+  assert.deepEqual(vscodeState.executedCommands, [{ command: 'workbench.view.scm', args: [] }]);
+  assert.deepEqual(commandContext.state.commandErrors, []);
+  assert.deepEqual(commandContext.state.successRefreshes, []);
 });
 
 test('publishBranch prompts for a remote and retries when the publish remote is ambiguous', async () => {

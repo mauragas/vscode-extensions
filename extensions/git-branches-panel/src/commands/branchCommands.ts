@@ -63,6 +63,7 @@ import {
   validateNewBranchNameInput,
 } from '../extensionHelpers';
 import { BranchTreeItem } from '../treeProvider';
+import { promptAndAddRemote } from './remoteCommands';
 import { getGitApi, NO_CURRENT_BRANCH_MESSAGE, type CommandContext } from './shared';
 import { getAdvancedBranchActionDefinitions } from './advancedBranchCommands';
 import {
@@ -90,6 +91,7 @@ const DELETE_ACTION = 'Delete';
 const REFRESH_BRANCHES_ACTION = 'Refresh Branches';
 const REMOVE_STALE_TRACKING_REF_ACTION = 'Remove Stale Tracking Ref';
 const ADD_REMOTE_ACTION = 'Add Remote…';
+const OPEN_SOURCE_CONTROL_ACTION = 'Open Source Control';
 const RETRY_WITHOUT_HOOK_ACTION = 'Retry Without Hook…';
 const RETRY_WITHOUT_HOOK_CONFIRM_ACTION = 'Retry Without Hook';
 const SHOW_DETAILS_ACTION = 'Show Details';
@@ -1449,6 +1451,10 @@ async function pushBranchWithRemoteRecovery(
   preferredRemoteName: string | undefined,
   allowRemoteRecovery: boolean
 ): Promise<void> {
+  if (allowRemoteRecovery && !(await ensurePublishPrerequisites(repoRoot, branchName, commandContext))) {
+    return;
+  }
+
   try {
     const pushResult = await commandContext.runWithLoadingIndicator(
       loadingTitle,
@@ -1462,12 +1468,11 @@ async function pushBranchWithRemoteRecovery(
     });
   } catch (error) {
     if (allowRemoteRecovery && isNoRemoteConfiguredError(error)) {
-      const action = await vscode.window.showErrorMessage(getErrorMessage(error), ADD_REMOTE_ACTION);
-      if (action !== ADD_REMOTE_ACTION) {
+      const addedRemote = await offerAddRemote(repoRoot, commandContext, getErrorMessage(error));
+      if (!addedRemote) {
         return;
       }
 
-      await vscode.commands.executeCommand('gitBranchesPanel.addRemote', { repoRoot });
       await pushBranchWithRemoteRecovery(
         repoRoot,
         branchName,
@@ -1502,6 +1507,57 @@ async function pushBranchWithRemoteRecovery(
 
     commandContext.showCommandError(errorPrefix, error);
   }
+}
+
+async function ensurePublishPrerequisites(
+  repoRoot: string,
+  branchName: string,
+  commandContext: CommandContext
+): Promise<boolean> {
+  if (typeof getRemoteDetails === 'function') {
+    const remoteDetails = await getRemoteDetails(repoRoot).catch(() => undefined);
+    if (remoteDetails && remoteDetails.length === 0) {
+      const addedRemote = await offerAddRemote(
+        repoRoot,
+        commandContext,
+        `This repository has no git remote configured, so '${branchName}' cannot be published. Add a remote to continue.`
+      );
+      if (!addedRemote) {
+        return false;
+      }
+    }
+  }
+
+  if (typeof getBranches === 'function') {
+    const branches = await getBranches(repoRoot).catch(() => undefined);
+    const branch = branches?.find((candidate) => candidate.name === branchName);
+    if (branch && !branch.lastCommitDate) {
+      const action = await vscode.window.showErrorMessage(
+        `Branch '${branchName}' has no commits yet. Create an initial commit first, then publish it.`,
+        OPEN_SOURCE_CONTROL_ACTION
+      );
+      if (action === OPEN_SOURCE_CONTROL_ACTION) {
+        await vscode.commands.executeCommand('workbench.view.scm');
+      }
+
+      return false;
+    }
+  }
+
+  return true;
+}
+
+async function offerAddRemote(
+  repoRoot: string,
+  commandContext: CommandContext,
+  message: string
+): Promise<boolean> {
+  const action = await vscode.window.showWarningMessage(message, { modal: true }, ADD_REMOTE_ACTION, 'Cancel');
+  if (action !== ADD_REMOTE_ACTION) {
+    return false;
+  }
+
+  return promptAndAddRemote(repoRoot, commandContext);
 }
 
 function isNoRemoteConfiguredError(error: unknown): boolean {
