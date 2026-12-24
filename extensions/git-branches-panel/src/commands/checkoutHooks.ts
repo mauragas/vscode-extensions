@@ -384,7 +384,16 @@ async function resolveFetchSelectedTarget(
     };
   }
 
-  const syncTarget = await resolveBranchSyncTarget(repoRoot, localBranchName);
+  let syncTarget: Awaited<ReturnType<typeof resolveBranchSyncTarget>>;
+  try {
+    syncTarget = await resolveBranchSyncTarget(repoRoot, localBranchName);
+  } catch (error) {
+    return {
+      kind: 'skip',
+      reason: `Skipped fetching '${localBranchName}': ${getErrorMessage(error)}`,
+    };
+  }
+
   const remotes = await getRemotes(repoRoot);
   if (!remotes.includes(syncTarget.remoteName)) {
     return {

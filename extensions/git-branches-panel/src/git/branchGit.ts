@@ -9,6 +9,9 @@ import { listRefs } from './refListing';
 import { fetchRemoteState } from './remoteGit';
 import { clearCheckedOutTag } from './tagGit';
 import {
+  AmbiguousRemoteError,
+  NoRemoteConfiguredError,
+  listRemoteNames,
   parseRemoteBranchReference,
   doesRemoteBranchExist,
   doesLocalBranchExist,
@@ -77,6 +80,18 @@ export interface SyncBranchResult {
 
 export interface SyncBranchOptions {
   refreshRemoteState?: boolean;
+  preferredRemoteName?: string;
+  explicitRemoteName?: string;
+}
+
+export interface ResolveBranchSyncTargetOptions {
+  preferredRemoteName?: string;
+  explicitRemoteName?: string;
+  allowPublishRemoteFallback?: boolean;
+}
+
+interface ResolveBranchRemoteStateOptions extends ResolveBranchSyncTargetOptions {
+  requireCommittedBranch?: boolean;
 }
 
 export interface CreateBranchFromRefOptions {
@@ -351,10 +366,11 @@ export async function syncBranch(
 
   const { branch, syncTarget, remoteBranchExists, syncCounts } = await resolveBranchRemoteState(
     repoRoot,
-    branchName
+    branchName,
+    { ...options, allowPublishRemoteFallback: false }
   );
 
-  if (!branch.upstreamName) {
+  if (!branch.upstreamName || !syncTarget.hasConfiguredUpstream) {
     throw new Error(`Branch '${branch.name}' is not tracking a remote branch yet. Publish it first.`);
   }
 
@@ -404,10 +420,11 @@ export async function pullBranchChanges(
 
   const { branch, syncTarget, remoteBranchExists, syncCounts } = await resolveBranchRemoteState(
     repoRoot,
-    branchName
+    branchName,
+    { ...options, allowPublishRemoteFallback: false }
   );
 
-  if (!branch.upstreamName) {
+  if (!branch.upstreamName || !syncTarget.hasConfiguredUpstream) {
     throw new Error(`Branch '${branch.name}' is not tracking a remote branch yet. Publish it first.`);
   }
 
@@ -452,7 +469,8 @@ export async function pushBranch(
 
   const { branch, syncTarget, remoteBranchExists, syncCounts } = await resolveBranchRemoteState(
     repoRoot,
-    branchName
+    branchName,
+    { ...options, requireCommittedBranch: true }
   );
 
   if (remoteBranchExists && syncCounts.behindCount > 0) {
@@ -568,7 +586,8 @@ export async function forcePushBranch(
 ): Promise<SyncBranchResult> {
   const { branch, syncTarget, remoteBranchExists } = await resolveBranchRemoteState(
     repoRoot,
-    branchName
+    branchName,
+    { allowPublishRemoteFallback: false }
   );
 
   if (!branch.upstreamName || !syncTarget.hasConfiguredUpstream || branch.upstreamMissing || !remoteBranchExists) {
@@ -755,7 +774,8 @@ async function pullFetchedRemoteIntoBranch(
 
 async function resolveBranchRemoteState(
   repoRoot: string,
-  branchName: string
+  branchName: string,
+  options: ResolveBranchRemoteStateOptions = {}
 ): Promise<BranchRemoteState> {
   const branches = await getBranches(repoRoot);
   const branch = branches.find((candidate) => candidate.name === branchName);
@@ -763,7 +783,29 @@ async function resolveBranchRemoteState(
     throw new Error(`Branch '${branchName}' was not found.`);
   }
 
-  const syncTarget = await resolveBranchSyncTarget(repoRoot, branchName);
+  if (
+    options.requireCommittedBranch &&
+    !(await doesLocalBranchExist(repoRoot, normalizeLocalBranchConfigName(branch.name)))
+  ) {
+    throw new Error(
+      `Branch '${branch.name}' has no commits yet. Create an initial commit before publishing it.`
+    );
+  }
+
+  const syncTarget = await resolveBranchSyncTarget(repoRoot, branchName, options);
+
+  if (!syncTarget.hasConfiguredUpstream && options.allowPublishRemoteFallback === false) {
+    return {
+      branch,
+      syncTarget,
+      remoteBranchExists: false,
+      syncCounts: {
+        aheadCount: branch.aheadCount ?? 0,
+        behindCount: branch.behindCount ?? 0,
+      },
+    };
+  }
+
   await ensureRemoteExists(repoRoot, syncTarget.remoteName);
 
   const remoteBranchExists = await doesRemoteBranchExist(
@@ -793,7 +835,8 @@ async function resolveBranchRemoteState(
 
 export async function resolveBranchSyncTarget(
   repoRoot: string,
-  branchName: string
+  branchName: string,
+  options: ResolveBranchSyncTargetOptions = {}
 ): Promise<BranchSyncTarget> {
   const remoteName = await readGitConfig(repoRoot, `branch.${branchName}.remote`);
   const mergeRef = await readGitConfig(repoRoot, `branch.${branchName}.merge`);
@@ -809,12 +852,55 @@ export async function resolveBranchSyncTarget(
     };
   }
 
+  if (options.allowPublishRemoteFallback === false) {
+    return {
+      remoteName: '',
+      remoteBranchName: branchName,
+      upstreamName: '',
+      hasConfiguredUpstream: false,
+    };
+  }
+
+  const publishRemoteName = await resolvePublishRemoteName(repoRoot, branchName, options);
+
   return {
-    remoteName: 'origin',
+    remoteName: publishRemoteName,
     remoteBranchName: branchName,
-    upstreamName: `origin/${branchName}`,
+    upstreamName: `${publishRemoteName}/${branchName}`,
     hasConfiguredUpstream: false,
   };
+}
+
+async function resolvePublishRemoteName(
+  repoRoot: string,
+  branchName: string,
+  options: ResolveBranchSyncTargetOptions
+): Promise<string> {
+  const remoteNames = await listRemoteNames(repoRoot);
+  const explicitRemoteName = options.explicitRemoteName?.trim();
+  const preferredRemoteName = options.preferredRemoteName?.trim();
+
+  if (explicitRemoteName && remoteNames.includes(explicitRemoteName)) {
+    return explicitRemoteName;
+  }
+
+  if (remoteNames.includes('origin')) {
+    return 'origin';
+  }
+
+  if (preferredRemoteName && remoteNames.includes(preferredRemoteName)) {
+    return preferredRemoteName;
+  }
+
+  if (remoteNames.length === 1) {
+    return remoteNames[0];
+  }
+
+  if (remoteNames.length === 0) {
+    throw new NoRemoteConfiguredError(branchName);
+  }
+
+  throw new AmbiguousRemoteError(branchName, remoteNames);
 }
 
 function looksLikeBranchAlreadyCheckedOutError(message: string): boolean {

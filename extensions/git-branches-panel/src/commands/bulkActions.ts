@@ -27,7 +27,7 @@ import {
   type SyncBranchResult,
 } from '../git';
 import { type BranchTreeItem } from '../treeProvider';
-import type { CommandContext } from './shared';
+import { getConfiguredPreferredRemoteName, type CommandContext } from './shared';
 
 type FolderActionScope = 'local' | 'remote' | 'tag';
 type NotificationKind = 'info' | 'warning' | 'error';
@@ -1005,7 +1005,10 @@ async function pushFolderBranches(
   for (const branch of branches) {
     try {
       result.processed.push(
-        await pushBranch(repoRoot, branch.fullName, { refreshRemoteState: false })
+        await pushBranch(repoRoot, branch.fullName, {
+          refreshRemoteState: false,
+          preferredRemoteName: getConfiguredPreferredRemoteName(),
+        })
       );
     } catch (error) {
       result.failed.push({

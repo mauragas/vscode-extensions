@@ -1,5 +1,8 @@
 const assert = require('node:assert/strict');
+const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const Module = require('node:module');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const test = require('node:test');
 
 function loadFresh(modulePath, mocks) {
@@ -30,6 +33,8 @@ function createVscodeState() {
     registeredCommands: {},
     inputBoxRequests: [],
     inputBoxResponses: [],
+    githubSession: undefined,
+    authenticationRequests: [],
     warningMessages: [],
     warningResponses: [],
     informationMessages: [],
@@ -41,6 +46,17 @@ function createVscodeState() {
 
 function createVscodeMock(state) {
   return {
+    authentication: {
+      async getSession(_providerId, scopes) {
+        state.authenticationRequests.push([...scopes]);
+        if (state.githubSessionsByScopeKey) {
+          return state.githubSessionsByScopeKey[(scopes ?? []).join(',')] ?? undefined;
+        }
+
+        // Simulate a session created with no scopes: a scoped lookup misses it.
+        return scopes.length === 0 ? state.githubSession : undefined;
+      },
+    },
     commands: {
       registerCommand(name, callback) {
         state.registeredCommands[name] = callback;
@@ -62,7 +78,8 @@ function createVscodeMock(state) {
     window: {
       async showInputBox(options) {
         state.inputBoxRequests.push(options);
-        return state.inputBoxResponses.shift();
+        // With no queued response, simulate the user accepting the prefilled value.
+        return state.inputBoxResponses.shift() ?? options.value ?? '';
       },
       async showWarningMessage(message, options, ...items) {
         state.warningMessages.push({ message, options, items });
@@ -111,6 +128,9 @@ function createCommandContext() {
       async requireRepoRoot() {
         return '/repo';
       },
+      async refresh(options = {}) {
+        state.refreshes.push({ message: undefined, options });
+      },
       async showSuccessAndRefresh(message, options = {}) {
         state.refreshes.push({ message, options });
       },
@@ -143,6 +163,7 @@ function createRemoteCommandsModule(vscodeState, gitOverrides = {}) {
       ],
       getRemotes: async () => ['origin'],
       parseCustomRemoteHostingProviders: () => [],
+      readGitConfig: async () => null,
       removeRemote: async () => {},
       renameRemote: async () => {},
       resolveHostedRepository: (remoteInfo) => ({
@@ -200,6 +221,196 @@ test('addRemote prompts for name and URLs, then refreshes remote sections', asyn
       message: "Added remote 'upstream' with separate fetch and push URLs.",
       options: { sections: ['local', 'remote', 'remotes'], repoRoots: ['/repo'], fetchRemoteState: false },
     },
+  ]);
+});
+
+test('addRemote prefills origin and a GitHub URL from the GitHub session for the first remote', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.githubSession = { account: { label: 'mauragas' } };
+  const addCalls = [];
+
+  const { commandContext } = createRemoteCommandsModule(vscodeState, {
+    getRemotes: async () => [],
+    addRemote: async (repoRoot, remoteName, remoteUrl) => {
+      addCalls.push({ repoRoot, remoteName, remoteUrl });
+    },
+  });
+
+  // No queued input responses: the mock accepts each prompt's prefilled value.
+  await vscodeState.registeredCommands['gitBranchesPanel.addRemote']({
+    nodeType: 'section',
+    containerScope: 'remoteConfig',
+    repoRoot: '/repo/code-quality',
+  });
+
+  assert.equal(vscodeState.inputBoxRequests[0].value, 'origin');
+  assert.equal(vscodeState.inputBoxRequests[1].value, 'https://github.com/mauragas/code-quality.git');
+  assert.deepEqual(addCalls, [
+    { repoRoot: '/repo/code-quality', remoteName: 'origin', remoteUrl: 'https://github.com/mauragas/code-quality.git' },
+  ]);
+  assert.deepEqual(commandContext.state.refreshes, [
+    {
+      message: "Added remote 'origin'.",
+      options: { sections: ['local', 'remote', 'remotes'], repoRoots: ['/repo/code-quality'], fetchRemoteState: false },
+    },
+  ]);
+});
+
+test('addRemote prefills the GitHub URL from github.user config when there is no GitHub session', async () => {
+  const vscodeState = createVscodeState();
+  const addCalls = [];
+
+  const { commandContext } = createRemoteCommandsModule(vscodeState, {
+    getRemotes: async () => [],
+    readGitConfig: async (repoRoot, key) => {
+      assert.equal(repoRoot, '/repo');
+      assert.equal(key, 'github.user');
+      return 'octocat';
+    },
+    addRemote: async (repoRoot, remoteName, remoteUrl) => {
+      addCalls.push({ repoRoot, remoteName, remoteUrl });
+    },
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.addRemote']({
+    nodeType: 'section',
+    containerScope: 'remoteConfig',
+    repoRoot: '/repo',
+  });
+
+  assert.deepEqual(vscodeState.authenticationRequests, [
+    [],
+    ['read:user'],
+    ['repo'],
+    ['repo', 'workflow'],
+  ]);
+  assert.equal(vscodeState.inputBoxRequests[0].value, 'origin');
+  assert.equal(vscodeState.inputBoxRequests[1].value, 'https://github.com/octocat/repo.git');
+  assert.deepEqual(addCalls, [
+    { repoRoot: '/repo', remoteName: 'origin', remoteUrl: 'https://github.com/octocat/repo.git' },
+  ]);
+  assert.equal(commandContext.state.refreshes.length, 1);
+});
+
+test('addRemote finds the GitHub login via another session scope set and preserves the Enterprise host when the first session has no usable login', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.githubSessionsByScopeKey = {
+    '': { account: { label: 'Karolis Mauragas', id: '12345' } },
+    'repo,workflow': { account: { label: 'octocat - ghe.example.com', id: '12345' } },
+  };
+  const addCalls = [];
+
+  const { commandContext } = createRemoteCommandsModule(vscodeState, {
+    getRemotes: async () => [],
+    addRemote: async (repoRoot, remoteName, remoteUrl) => {
+      addCalls.push({ repoRoot, remoteName, remoteUrl });
+    },
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.addRemote']({
+    nodeType: 'section',
+    containerScope: 'remoteConfig',
+    repoRoot: '/repo',
+  });
+
+  assert.equal(vscodeState.inputBoxRequests[1].value, 'https://ghe.example.com/octocat/repo.git');
+  assert.deepEqual(addCalls, [
+    { repoRoot: '/repo', remoteName: 'origin', remoteUrl: 'https://ghe.example.com/octocat/repo.git' },
+  ]);
+  assert.equal(commandContext.state.refreshes.length, 1);
+});
+
+test('addRemote prefills the GitHub URL from the gh CLI hosts config when no session or git config login exists', async () => {
+  const vscodeState = createVscodeState();
+  const addCalls = [];
+  const ghConfigDir = mkdtempSync(join(tmpdir(), 'git-branches-panel-gh-'));
+  const previousGhConfigDir = process.env.GH_CONFIG_DIR;
+
+  writeFileSync(
+    join(ghConfigDir, 'hosts.yml'),
+    [
+      '# gh hosts',
+      'github.com:',
+      '# active user',
+      '    git_protocol: https',
+      '    users:',
+      '        hubot:',
+      '    # the signed-in user',
+      '    user: "hubot"',
+      '',
+    ].join('\n')
+  );
+  process.env.GH_CONFIG_DIR = ghConfigDir;
+
+  try {
+    const { commandContext } = createRemoteCommandsModule(vscodeState, {
+      getRemotes: async () => [],
+      addRemote: async (repoRoot, remoteName, remoteUrl) => {
+        addCalls.push({ repoRoot, remoteName, remoteUrl });
+      },
+    });
+
+    await vscodeState.registeredCommands['gitBranchesPanel.addRemote']({
+      nodeType: 'section',
+      containerScope: 'remoteConfig',
+      repoRoot: '/repo',
+    });
+
+    assert.equal(vscodeState.inputBoxRequests[1].value, 'https://github.com/hubot/repo.git');
+    assert.deepEqual(addCalls, [
+      { repoRoot: '/repo', remoteName: 'origin', remoteUrl: 'https://github.com/hubot/repo.git' },
+    ]);
+    assert.equal(commandContext.state.refreshes.length, 1);
+  } finally {
+    if (previousGhConfigDir === undefined) {
+      delete process.env.GH_CONFIG_DIR;
+    } else {
+      process.env.GH_CONFIG_DIR = previousGhConfigDir;
+    }
+    rmSync(ghConfigDir, { recursive: true, force: true });
+  }
+});
+
+test('addRemote does not prefill a GitHub URL when the repository folder name is not a valid repository name', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.githubSession = { account: { label: 'mauragas' } };
+
+  createRemoteCommandsModule(vscodeState, {
+    getRemotes: async () => [],
+    addRemote: async () => {},
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.addRemote']({
+    nodeType: 'section',
+    containerScope: 'remoteConfig',
+    repoRoot: '/repo/my repo',
+  });
+
+  assert.equal(vscodeState.inputBoxRequests[0].value, 'origin');
+  assert.equal(vscodeState.inputBoxRequests[1].value, undefined);
+});
+
+test('addRemote strips a trailing .git suffix when prefilling the GitHub URL from the folder name', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.githubSession = { account: { label: 'mauragas' } };
+  const addCalls = [];
+
+  createRemoteCommandsModule(vscodeState, {
+    getRemotes: async () => [],
+    addRemote: async (repoRoot, remoteName, remoteUrl) => {
+      addCalls.push({ repoRoot, remoteName, remoteUrl });
+    },
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.addRemote']({
+    nodeType: 'section',
+    containerScope: 'remoteConfig',
+    repoRoot: '/repo/code-quality.git',
+  });
+
+  assert.equal(vscodeState.inputBoxRequests[1].value, 'https://github.com/mauragas/code-quality.git');
+  assert.deepEqual(addCalls, [
+    { repoRoot: '/repo/code-quality.git', remoteName: 'origin', remoteUrl: 'https://github.com/mauragas/code-quality.git' },
   ]);
 });
 

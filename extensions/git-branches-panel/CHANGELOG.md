@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.5.2] - 2026-12-24
+
+- Fixed **Publish Branch**, **Publish Current Branch**, and **Push Branch Changes** failing with `Remote 'origin' was not found` when the repository's remote is not named `origin`: publishing now resolves the target remote from the configured upstream first, then `origin` if present, then `gitBranchesPanel.remoteHosting.preferredRemote` if configured, then the repository's sole configured remote. (Review fix: `origin` now deliberately outranks the preferred remote for publishing, so a preferred remote set for hosted-URL generation — e.g. `upstream` in a fork workflow — does not redirect publishes away from `origin`.)
+- When a repository has multiple remotes and none of them is `origin` (and no preferred remote is configured), publishing now prompts to choose the remote instead of failing with a hardcoded `origin` error.
+- When a repository has no git remote configured at all, publishing now checks prerequisites up front: it shows a modal **Add Remote…** prompt, runs the add-remote flow inline, and then continues publishing in the same invocation, instead of ending at the dead-end `Remote 'origin' was not found` error or relying on clicking a notification action.
+- The **Add Remote…** prompts now prefill sensible defaults: `origin` (or `upstream` when `origin` is already taken) for the remote name and, for the first remote when a GitHub session is available, `https://github.com/<login>/<repository folder>.git` for the fetch URL, so the common case only needs confirming instead of typing.
+- Publishing a branch with no commits yet (for example `main` in a freshly initialized repository) now stops before pushing, reports that an initial commit must be created first, and offers an **Open Source Control** action that focuses the Source Control view, instead of surfacing a raw `src refspec` push failure.
+- Improved the missing-remote error for branches whose configured upstream remote no longer exists, now suggesting how to re-add the remote or update the upstream configuration.
+
 ## [2.5.1] - 2026-12-24
 
 - Made the Hooks section always visible: it is no longer hidden when the repository has no configured local or shared hooks, so it now renders empty (collapsed) like the other sections instead of disappearing until a hook is added; it can still be hidden explicitly via `gitBranchesPanel.sections.hooks.visible` (default `true`).

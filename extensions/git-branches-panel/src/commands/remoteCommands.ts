@@ -1,3 +1,7 @@
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, join } from 'node:path';
+
 import * as vscode from 'vscode';
 
 import {
@@ -6,6 +10,7 @@ import {
   fetchRemote,
   getRemotes,
   parseCustomRemoteHostingProviders,
+  readGitConfig,
   removeRemote,
   renameRemote,
   resolveHostedRepository,
@@ -69,24 +74,38 @@ async function handleAddRemote(
     return;
   }
 
+  await promptAndAddRemote(repoRoot, commandContext);
+}
+
+export interface PromptAndAddRemoteOptions {
+  suppressSuccessMessage?: boolean;
+}
+
+export async function promptAndAddRemote(
+  repoRoot: string,
+  commandContext: CommandContext,
+  options: PromptAndAddRemoteOptions = {}
+): Promise<boolean> {
   const existingRemoteNames = new Set(await getRemotes(repoRoot));
   const remoteNameInput = await vscode.window.showInputBox({
     prompt: 'Enter a name for the new remote',
     placeHolder: 'origin or upstream',
+    value: resolveSuggestedRemoteName(existingRemoteNames),
     validateInput: (value) => validateRemoteNameInput(value, undefined, existingRemoteNames),
   });
   if (!remoteNameInput) {
-    return;
+    return false;
   }
 
   const remoteName = remoteNameInput.trim();
   const fetchUrlInput = await vscode.window.showInputBox({
     prompt: `Enter the fetch URL or path for remote '${remoteName}'`,
     placeHolder: REMOTE_URL_PLACEHOLDER,
+    value: await resolveSuggestedRemoteUrl(repoRoot, existingRemoteNames.size === 0),
     validateInput: (value) => validateRemoteUrlInput(value),
   });
   if (fetchUrlInput === undefined) {
-    return;
+    return false;
   }
 
   const fetchUrl = fetchUrlInput.trim();
@@ -96,7 +115,7 @@ async function handleAddRemote(
     validateInput: (value) => validateRemoteUrlInput(value, { allowBlank: true }),
   });
   if (pushUrlInput === undefined) {
-    return;
+    return false;
   }
 
   const pushUrl = pushUrlInput.trim();
@@ -107,18 +126,26 @@ async function handleAddRemote(
       await setRemotePushUrl(repoRoot, remoteName, pushUrl);
     }
 
-    await commandContext.showSuccessAndRefresh(
-      pushUrl && pushUrl !== fetchUrl
-        ? `Added remote '${remoteName}' with separate fetch and push URLs.`
-        : `Added remote '${remoteName}'.`,
-      {
-        sections: [...REMOTE_SECTIONS_TO_REFRESH],
-        repoRoots: [repoRoot],
-        fetchRemoteState: false,
-      }
-    );
+    const refreshOptions = {
+      sections: [...REMOTE_SECTIONS_TO_REFRESH],
+      repoRoots: [repoRoot],
+      fetchRemoteState: false,
+    };
+
+    if (options.suppressSuccessMessage) {
+      await commandContext.refresh(refreshOptions);
+    } else {
+      await commandContext.showSuccessAndRefresh(
+        pushUrl && pushUrl !== fetchUrl
+          ? `Added remote '${remoteName}' with separate fetch and push URLs.`
+          : `Added remote '${remoteName}'.`,
+        refreshOptions
+      );
+    }
+    return true;
   } catch (error) {
     commandContext.showCommandError(`Failed to add remote '${remoteName}'`, error);
+    return false;
   }
 }
 
@@ -349,6 +376,188 @@ function isRemoteConfigItem(
   item: BranchTreeItem | undefined
 ): item is BranchTreeItem & { repoRoot: string; remoteInfo: RemoteConfigInfo } {
   return Boolean(item?.repoRoot && item.remoteInfo && item.nodeType === 'remoteConfig');
+}
+
+function resolveSuggestedRemoteName(
+  existingRemoteNames: ReadonlySet<string>
+): string | undefined {
+  if (!existingRemoteNames.has('origin')) {
+    return 'origin';
+  }
+
+  return existingRemoteNames.has('upstream') ? undefined : 'upstream';
+}
+
+const DEFAULT_GITHUB_HOST = 'github.com';
+
+interface GitHubOwnerIdentity {
+  login: string;
+  host: string;
+}
+
+async function resolveSuggestedRemoteUrl(
+  repoRoot: string,
+  isFirstRemote: boolean
+): Promise<string | undefined> {
+  if (!isFirstRemote) {
+    return undefined;
+  }
+
+  const repoName = sanitizeGitHubRepositoryName(basename(repoRoot));
+  if (!repoName) {
+    return undefined;
+  }
+
+  const owner = await resolveGitHubOwnerIdentity(repoRoot);
+  return owner ? `https://${owner.host}/${owner.login}/${repoName}.git` : undefined;
+}
+
+function sanitizeGitHubRepositoryName(value: string): string | undefined {
+  const normalized = value.trim().replace(/\.git$/iu, '');
+  if (!normalized || normalized.length > 100 || normalized === '.' || normalized === '..') {
+    return undefined;
+  }
+
+  return /^[A-Za-z0-9._-]+$/u.test(normalized) ? normalized : undefined;
+}
+
+async function resolveGitHubOwnerIdentity(repoRoot: string): Promise<GitHubOwnerIdentity | undefined> {
+  const sessionIdentity = await resolveGitHubSessionIdentity();
+  if (sessionIdentity) {
+    return sessionIdentity;
+  }
+
+  const configuredLogin = (await readGitConfig(repoRoot, 'github.user').catch(() => null))?.trim();
+  if (isGitHubLogin(configuredLogin)) {
+    return { login: configuredLogin, host: DEFAULT_GITHUB_HOST };
+  }
+
+  const ghLogin = await resolveGhCliUserLogin();
+  return ghLogin ? { login: ghLogin, host: DEFAULT_GITHUB_HOST } : undefined;
+}
+
+const GITHUB_SESSION_SCOPE_SETS: readonly (readonly string[])[] = [
+  [],
+  ['read:user'],
+  ['repo'],
+  ['repo', 'workflow'],
+];
+
+async function resolveGitHubSessionIdentity(): Promise<GitHubOwnerIdentity | undefined> {
+  // An existing GitHub session may have been created with arbitrary scopes
+  // (for example by Copilot), and different scope sets return different
+  // sessions, some of which carry a display name instead of the login.
+  // Try a few common scope sets and accept the first account that yields a
+  // plausible login; never prompt to create a session.
+  for (const scopes of GITHUB_SESSION_SCOPE_SETS) {
+    try {
+      const session = await vscode.authentication.getSession('github', [...scopes], {
+        createIfNone: false,
+      });
+      const identity = pickGitHubIdentity(session?.account?.label, session?.account?.id);
+      if (identity) {
+        return identity;
+      }
+    } catch {
+      // Fall through to the next lookup / config fallback.
+    }
+  }
+
+  return undefined;
+}
+
+function pickGitHubIdentity(...candidates: readonly (string | undefined)[]): GitHubOwnerIdentity | undefined {
+  for (const candidate of candidates) {
+    if (!candidate) {
+      continue;
+    }
+
+    // GitHub Enterprise labels append " - <host>" to the login.
+    const [loginPart, hostPart] = candidate.split(' - ');
+    const login = loginPart?.trim();
+    if (!isGitHubLogin(login)) {
+      continue;
+    }
+
+    const host = hostPart?.trim();
+    if (host === undefined) {
+      return { login, host: DEFAULT_GITHUB_HOST };
+    }
+
+    if (isGitHubHost(host)) {
+      return { login, host };
+    }
+  }
+
+  return undefined;
+}
+
+function isGitHubHost(value: string): boolean {
+  return /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/u.test(value);
+}
+
+async function resolveGhCliUserLogin(): Promise<string | undefined> {
+  try {
+    const content = await readFile(resolveGhHostsPath(), 'utf8');
+    return parseGhHostsUserLogin(content);
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveGhHostsPath(): string {
+  if (process.env.GH_CONFIG_DIR) {
+    return join(process.env.GH_CONFIG_DIR, 'hosts.yml');
+  }
+
+  if (process.env.XDG_CONFIG_HOME) {
+    return join(process.env.XDG_CONFIG_HOME, 'gh', 'hosts.yml');
+  }
+
+  if (process.platform === 'win32' && process.env.APPDATA) {
+    return join(process.env.APPDATA, 'GitHub CLI', 'hosts.yml');
+  }
+
+  return join(homedir(), '.config', 'gh', 'hosts.yml');
+}
+
+function parseGhHostsUserLogin(content: string): string | undefined {
+  let inGitHubComSection = false;
+
+  for (const rawLine of content.split(/\r?\n/u)) {
+    if (/^github\.com:\s*$/u.test(rawLine)) {
+      inGitHubComSection = true;
+      continue;
+    }
+
+    if (!inGitHubComSection) {
+      continue;
+    }
+
+    if (/^\s*(#|$)/u.test(rawLine)) {
+      continue;
+    }
+
+    if (/^\S/u.test(rawLine)) {
+      break;
+    }
+
+    const userMatch = rawLine.match(/^\s+user:\s*(?:"([^"]+)"|'([^']+)'|(\S+))\s*$/u);
+    const login = userMatch?.[1] ?? userMatch?.[2] ?? userMatch?.[3];
+    if (login) {
+      return isGitHubLogin(login) ? login : undefined;
+    }
+  }
+
+  return undefined;
+}
+
+function isGitHubLogin(value: string | null | undefined): value is string {
+  return (
+    Boolean(value) &&
+    !/^\d+$/u.test(value as string) &&
+    /^(?!.*--)[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/u.test(value as string)
+  );
 }
 
 function validateRemoteNameInput(

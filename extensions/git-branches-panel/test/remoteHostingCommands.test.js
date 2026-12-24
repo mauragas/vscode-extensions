@@ -298,6 +298,10 @@ function createBranchCommandsModule(vscodeState, gitOverrides = {}, currentBranc
     },
     './shared': {
       NO_CURRENT_BRANCH_MESSAGE: 'No current branch',
+      getConfiguredPreferredRemoteName() {
+        const value = vscodeState.configurationValues['remoteHosting.preferredRemote'];
+        return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+      },
       async getGitApi() {
         return undefined;
       },
