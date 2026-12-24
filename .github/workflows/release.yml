@@ -24,6 +24,8 @@ jobs:
             dir: extensions/dev-container-workspace-control
           - name: dev-container-host-control
             dir: extensions/dev-container-host-control
+          - name: dev-container-control-pack
+            dir: extensions/dev-container-control-pack
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -16,6 +16,11 @@ name: publish
 # extensions in one run is fine; if the second publish fails after the
 # first succeeded, rerun the workflow with that single target.
 #
+# The dev-container-control-pack extension pack is deliberately not part of
+# the `both` target: it resolves its members from the Marketplace by ID, so
+# publish both companion extensions first (or upload them manually), then
+# run this workflow again with the pack as the single target.
+#
 # Publish from a commit on main only (enforced below): homepage/repository
 # links in each extension's package.json point at the main branch paths,
 # which only resolve once the extension folder exists there.
@@ -29,6 +34,7 @@ on:
         options:
           - dev-container-workspace-control
           - dev-container-host-control
+          - dev-container-control-pack
           - both
         default: both
         required: true
@@ -75,4 +81,15 @@ jobs:
       - name: Publish Dev Container Host Control
         if: inputs.target == 'dev-container-host-control' || inputs.target == 'both'
         working-directory: extensions/dev-container-host-control
+        run: npx -y @vscode/vsce@4.1.1 publish --oidc
+
+      - name: Lint and test Dev Container Control Pack
+        if: inputs.target == 'dev-container-control-pack'
+        run: |
+          npm run lint:dev-container-control-pack
+          npm run test:dev-container-control-pack
+
+      - name: Publish Dev Container Control Pack
+        if: inputs.target == 'dev-container-control-pack'
+        working-directory: extensions/dev-container-control-pack
         run: npx -y @vscode/vsce@4.1.1 publish --oidc

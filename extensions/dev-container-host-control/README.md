@@ -231,7 +231,7 @@ If the extension is already installed and the details pane still shows older con
 2. reload the VS Code window,
 3. reopen the extension under `Local / Installed`.
 
-Unlike the workspace extension, this extension is delivered as a packaged VSIX, so the local host needs a reinstall to pick up README changes.
+Unlike the workspace extension, this extension is delivered as a packaged VSIX, so the local host needs a reinstall to pick up README changes. When installing from the Marketplace instead, this extension and its workspace companion can be installed together through the `Dev Container Control Pack` extension pack (`karolis-mauragas.dev-container-control-pack`), which resolves both members from the Marketplace by ID (this extension on the local host, the workspace companion inside the container).
 
 ## If you still see the old extension
 

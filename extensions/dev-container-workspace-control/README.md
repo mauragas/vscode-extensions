@@ -9,7 +9,7 @@
 - **Synced by:** the consuming workspace's dev container lifecycle scripts, which copy this folder into the remote extension host
 - **Talks to:** the `karolis-mauragas.dev-container-host-control` UI extension on the **Local VS Code host** when a workflow must cross the dev-container boundary
 
-The consuming workspace copies this extension into the remote extension host during its dev container lifecycle, so the installed extension details follow the container lifecycle.
+The consuming workspace copies this extension into the remote extension host during its dev container lifecycle, so the installed extension details follow the container lifecycle. When installing from the Marketplace instead, this extension and its host companion can be installed together through the `Dev Container Control Pack` extension pack (`karolis-mauragas.dev-container-control-pack`), which resolves both members from the Marketplace by ID (the UI companion lands on the local host, this extension inside the container).
 
 Only the primary (first) workspace folder is used; multi-root workspaces are not supported.
 

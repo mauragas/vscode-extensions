@@ -35,6 +35,7 @@ export default [
       'extensions/dev-container-host-control/extension.js',
       'extensions/dev-container-workspace-control/test/**/*.js',
       'extensions/dev-container-host-control/test/**/*.js',
+      'extensions/dev-container-control-pack/test/**/*.js',
     ],
     languageOptions: {
       ecmaVersion: 'latest',
