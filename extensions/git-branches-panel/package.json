@@ -4728,7 +4728,7 @@
         "gitBranchesPanel.remoteHosting.preferredRemote": {
           "type": "string",
           "default": "",
-          "description": "Prefer this remote when building branch, compare, and pull-request URLs for local branches that do not already imply a remote through their upstream or remote-tracking metadata."
+          "description": "Prefer this remote when building branch, compare, and pull-request URLs for local branches that do not already imply a remote through their upstream or remote-tracking metadata. When publishing a branch with no configured upstream and no 'origin' remote, this remote is used if it exists; 'origin' still takes precedence when present, and an explicitly chosen publish remote takes precedence over both."
         },
         "gitBranchesPanel.remoteHosting.compareBase": {
           "type": "string",

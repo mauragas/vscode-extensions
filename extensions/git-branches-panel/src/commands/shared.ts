@@ -9,6 +9,16 @@ import { BranchTreeProvider, type BranchLoadOptions } from '../treeProvider';
 
 const NO_REPOSITORY_MESSAGE = 'No git repository found in the current workspace.';
 export const NO_CURRENT_BRANCH_MESSAGE = 'No current git branch was found.';
+export const REMOTE_HOSTING_PREFERRED_REMOTE_SETTING = 'remoteHosting.preferredRemote';
+
+export function getConfiguredPreferredRemoteName(): string | undefined {
+  const preferredRemote = vscode.workspace
+    .getConfiguration('gitBranchesPanel')
+    .get<string>(REMOTE_HOSTING_PREFERRED_REMOTE_SETTING, '')
+    .trim();
+
+  return preferredRemote || undefined;
+}
 
 interface GitApiRepository {
   readonly rootUri: vscode.Uri;

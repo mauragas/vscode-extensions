@@ -51,6 +51,11 @@ function createVscodeState() {
 
 function createVscodeMock(state) {
   return {
+    authentication: {
+      async getSession() {
+        return undefined;
+      },
+    },
     commands: {
       registerCommand(name, callback) {
         state.registeredCommands[name] = callback;
@@ -253,6 +258,20 @@ function createBranchCommandsModule({
       return typeof value === 'string' ? value.trim() : undefined;
     },
   };
+  const gitMockWithDefaults = {
+    async getBranches() {
+      return [];
+    },
+    async getRemoteDetails() {
+      return [
+        { name: 'origin', fetchUrl: 'https://example.com/repo.git', pushUrl: 'https://example.com/repo.git' },
+      ];
+    },
+    async readGitConfig() {
+      return null;
+    },
+    ...gitMock,
+  };
   const branchCommands = loadFresh('../out/commands/branchCommands.js', {
     vscode: createVscodeMock(vscodeState),
     '../errorUtils': {
@@ -289,7 +308,7 @@ function createBranchCommandsModule({
         return validateImpl(value, currentName, options);
       },
     },
-    '../git': gitMock,
+    '../git': gitMockWithDefaults,
     '../git/shared': gitSharedMock,
     './conflictRecovery': conflictRecoveryMock,
     '../treeProvider': {
@@ -297,6 +316,10 @@ function createBranchCommandsModule({
     },
     './shared': {
       NO_CURRENT_BRANCH_MESSAGE: 'No current branch',
+      getConfiguredPreferredRemoteName() {
+        const value = vscodeState.configurationValues['remoteHosting.preferredRemote'];
+        return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+      },
     },
   });
 
@@ -966,10 +989,16 @@ test('publishBranch adds a remote up front and then publishes when the repositor
   assert.deepEqual(vscodeState.executedCommands, []);
   assert.equal(pushBranchCalls.length, 1);
   assert.deepEqual(commandContext.state.commandErrors, []);
-  assert.deepEqual(commandContext.state.successRefreshes.at(-1), {
-    message: 'sync',
-    options: { fetchRemoteState: true, forceFetchRemoteState: true },
-  });
+  // The inline add-remote refreshes silently; only the publish itself shows a success toast.
+  assert.deepEqual(commandContext.state.refreshCalls, [
+    { sections: ['local', 'remote', 'remotes'], repoRoots: ['/repo'], fetchRemoteState: false },
+  ]);
+  assert.deepEqual(commandContext.state.successRefreshes, [
+    {
+      message: 'sync',
+      options: { fetchRemoteState: true, forceFetchRemoteState: true },
+    },
+  ]);
 });
 
 test('publishBranch stops before pushing a branch with no commits and offers Source Control', async () => {
@@ -1071,7 +1100,7 @@ test('publishBranch prompts for a remote and retries when the publish remote is 
 
         return {
           branchName,
-          upstreamName: `${options.preferredRemoteName}/${branchName}`,
+          upstreamName: `${options.explicitRemoteName}/${branchName}`,
           didPull: false,
           didPush: true,
           publishedUpstream: true,
@@ -1091,10 +1120,172 @@ test('publishBranch prompts for a remote and retries when the publish remote is 
   });
 
   assert.equal(pushBranchCalls.length, 2);
-  assert.equal(pushBranchCalls[1].options.preferredRemoteName, 'beta');
+  assert.equal(pushBranchCalls[1].options.explicitRemoteName, 'beta');
   assert.match(vscodeState.quickPickRequests[0].options.placeHolder, /Select a remote to publish 'main' to/);
   assert.deepEqual(commandContext.state.commandErrors, []);
   assert.equal(commandContext.state.successRefreshes.length, 1);
+});
+
+test('publishBranch shows the original error when the publish remote stays ambiguous after one retry', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.quickPickSelector = (items) => items.find((item) => item.label === 'beta');
+  const pushBranchCalls = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: {
+      async checkoutBranch() {},
+      async checkoutRemoteBranch() {},
+      async createBranch() {},
+      async createBranchFromRef() {},
+      async deleteBranch() {},
+      async deleteRemoteBranch() {},
+      async getDiffFilesBetweenRefs() {
+        return [];
+      },
+      async getRemoteDetails() {
+        return [
+          { name: 'alpha', fetchUrl: 'https://example.com/alpha.git', pushUrl: 'https://example.com/alpha.git' },
+          { name: 'beta', fetchUrl: 'https://example.com/beta.git', pushUrl: 'https://example.com/beta.git' },
+        ];
+      },
+      async mergeBranchIntoCurrent() {},
+      async pushBranch(repoRoot, branchName, options) {
+        pushBranchCalls.push({ repoRoot, branchName, options });
+        const error = new Error(
+          `Cannot determine which remote to publish '${branchName}' to: this repository has multiple remotes (alpha, beta) and none of them is 'origin'.`
+        );
+        error.name = 'AmbiguousRemoteError';
+        error.code = 'GIT_BRANCHES_AMBIGUOUS_REMOTE';
+        error.availableRemotes = ['alpha', 'beta'];
+        throw error;
+      },
+      async renameBranch() {},
+      async syncBranch() {
+        return { branchName: 'main', upstreamName: 'origin/main', didPull: false, didPush: false, publishedUpstream: false };
+      },
+    },
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.publishBranch']({
+    nodeType: 'branch',
+    branchName: 'main',
+    repoRoot: '/repo',
+  });
+
+  assert.equal(pushBranchCalls.length, 2);
+  assert.equal(vscodeState.quickPickRequests.length, 1);
+  assert.equal(commandContext.state.commandErrors.length, 1);
+  assert.equal(commandContext.state.commandErrors[0].prefix, "Failed to publish 'main'");
+  assert.match(commandContext.state.commandErrors[0].message, /Cannot determine which remote/i);
+  assert.deepEqual(commandContext.state.successRefreshes, []);
+});
+
+test('publishBranch reports an unborn branch before prompting to add a remote', async () => {
+  const vscodeState = createVscodeState();
+  const pushBranchCalls = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: {
+      async checkoutBranch() {},
+      async checkoutRemoteBranch() {},
+      async createBranch() {},
+      async createBranchFromRef() {},
+      async deleteBranch() {},
+      async deleteRemoteBranch() {},
+      async getBranches() {
+        return [{ name: 'main', isCurrent: true, scope: 'local', lastCommit: '', lastCommitDate: '' }];
+      },
+      async getDiffFilesBetweenRefs() {
+        return [];
+      },
+      async getRemoteDetails() {
+        return [];
+      },
+      async mergeBranchIntoCurrent() {},
+      async pushBranch(repoRoot, branchName, options) {
+        pushBranchCalls.push({ repoRoot, branchName, options });
+        return {
+          branchName,
+          upstreamName: `origin/${branchName}`,
+          didPull: false,
+          didPush: true,
+          publishedUpstream: true,
+        };
+      },
+      async renameBranch() {},
+      async syncBranch() {
+        return { branchName: 'main', upstreamName: 'origin/main', didPull: false, didPush: false, publishedUpstream: false };
+      },
+    },
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.publishBranch']({
+    nodeType: 'branch',
+    branchName: 'main',
+    repoRoot: '/repo',
+  });
+
+  assert.equal(pushBranchCalls.length, 0);
+  assert.deepEqual(vscodeState.warningMessages, []);
+  assert.match(vscodeState.errorMessages[0].message, /has no commits yet/i);
+  assert.deepEqual(commandContext.state.commandErrors, []);
+  assert.deepEqual(commandContext.state.successRefreshes, []);
+});
+
+test('publishBranch passes the configured preferred remote to the publish attempt', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['remoteHosting.preferredRemote'] = 'upstream';
+  const pushBranchCalls = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: {
+      async checkoutBranch() {},
+      async checkoutRemoteBranch() {},
+      async createBranch() {},
+      async createBranchFromRef() {},
+      async deleteBranch() {},
+      async deleteRemoteBranch() {},
+      async getDiffFilesBetweenRefs() {
+        return [];
+      },
+      async getRemoteDetails() {
+        return [
+          { name: 'upstream', fetchUrl: 'https://example.com/upstream.git', pushUrl: 'https://example.com/upstream.git' },
+        ];
+      },
+      async mergeBranchIntoCurrent() {},
+      async pushBranch(repoRoot, branchName, options) {
+        pushBranchCalls.push({ repoRoot, branchName, options });
+        return {
+          branchName,
+          upstreamName: `upstream/${branchName}`,
+          didPull: false,
+          didPush: true,
+          publishedUpstream: true,
+        };
+      },
+      async renameBranch() {},
+      async syncBranch() {
+        return { branchName: 'main', upstreamName: 'origin/main', didPull: false, didPush: false, publishedUpstream: false };
+      },
+    },
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.publishBranch']({
+    nodeType: 'branch',
+    branchName: 'main',
+    repoRoot: '/repo',
+  });
+
+  assert.equal(pushBranchCalls.length, 1);
+  assert.equal(pushBranchCalls[0].options.preferredRemoteName, 'upstream');
+  assert.deepEqual(commandContext.state.commandErrors, []);
 });
 
 test('pullBranchChanges pulls the selected branch and refreshes local state', async () => {
@@ -3773,6 +3964,45 @@ test('checkout skips fetching a publishable branch without an upstream and still
   assert.match(
     commandContext.state.successRefreshes[0].message,
     /Skipped fetching 'feature\/offline' because it has no upstream configured\./
+  );
+});
+
+test('checkout skips fetching when publish remote resolution is ambiguous and still checks out', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.configurationValues['checkout.beforeCheckoutAction'] = 'fetchSelectedBranch';
+  const events = [];
+
+  const { commandContext } = createBranchCommandsModule({
+    vscodeState,
+    validateSpy: [],
+    gitMock: createCheckoutHookGitMock(events, {
+      async getBranches() {
+        return [{ name: 'feature/offline', isCurrent: false, scope: 'local' }];
+      },
+      async resolveBranchSyncTarget() {
+        const error = new Error(
+          "Cannot determine which remote to publish 'feature/offline' to: this repository has multiple remotes (alpha, beta) and none of them is 'origin'."
+        );
+        error.name = 'AmbiguousRemoteError';
+        error.code = 'GIT_BRANCHES_AMBIGUOUS_REMOTE';
+        error.availableRemotes = ['alpha', 'beta'];
+        throw error;
+      },
+    }),
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.checkout'](
+    createLocalCheckoutItem('feature/offline', {
+      name: 'feature/offline',
+      isCurrent: false,
+      scope: 'local',
+    })
+  );
+
+  assert.deepEqual(events, ['checkout:feature/offline']);
+  assert.match(
+    commandContext.state.successRefreshes[0].message,
+    /Skipped fetching 'feature\/offline': Cannot determine which remote to publish/i
   );
 });
 

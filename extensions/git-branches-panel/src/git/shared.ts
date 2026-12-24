@@ -46,7 +46,7 @@ export class AmbiguousRemoteError extends Error {
   constructor(branchName: string, availableRemotes: readonly string[]) {
     super(
       `Cannot determine which remote to publish '${branchName}' to: this repository has multiple remotes ` +
-        `(${availableRemotes.join(', ')}) and none of them is 'origin'. ` +
+        `(${availableRemotes.join(', ')}) and none of them is 'origin' or the preferred remote. ` +
         `Set an upstream for the branch or configure 'gitBranchesPanel.remoteHosting.preferredRemote'.`
     );
     this.name = 'AmbiguousRemoteError';
@@ -129,15 +129,11 @@ export async function ensureRemoteExists(
 }
 
 export async function listRemoteNames(repoRoot: string): Promise<string[]> {
-  try {
-    const { stdout } = await runGit(repoRoot, ['remote']);
-    return stdout
-      .split(/\r?\n/u)
-      .map((line) => line.trim())
-      .filter(Boolean);
-  } catch {
-    return [];
-  }
+  const { stdout } = await runGit(repoRoot, ['remote']);
+  return stdout
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
 export async function doesRemoteBranchExist(

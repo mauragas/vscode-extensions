@@ -64,7 +64,12 @@ import {
 } from '../extensionHelpers';
 import { BranchTreeItem } from '../treeProvider';
 import { promptAndAddRemote } from './remoteCommands';
-import { getGitApi, NO_CURRENT_BRANCH_MESSAGE, type CommandContext } from './shared';
+import {
+  getConfiguredPreferredRemoteName,
+  getGitApi,
+  NO_CURRENT_BRANCH_MESSAGE,
+  type CommandContext,
+} from './shared';
 import { getAdvancedBranchActionDefinitions } from './advancedBranchCommands';
 import {
   discardLocalChanges,
@@ -92,11 +97,11 @@ const REFRESH_BRANCHES_ACTION = 'Refresh Branches';
 const REMOVE_STALE_TRACKING_REF_ACTION = 'Remove Stale Tracking Ref';
 const ADD_REMOTE_ACTION = 'Add Remote…';
 const OPEN_SOURCE_CONTROL_ACTION = 'Open Source Control';
+const MAX_AMBIGUOUS_REMOTE_ATTEMPTS = 1;
 const RETRY_WITHOUT_HOOK_ACTION = 'Retry Without Hook…';
 const RETRY_WITHOUT_HOOK_CONFIRM_ACTION = 'Retry Without Hook';
 const SHOW_DETAILS_ACTION = 'Show Details';
 const OPEN_GIT_OUTPUT_ACTION = 'Open Git Output';
-const REMOTE_HOSTING_PREFERRED_REMOTE_SETTING = 'remoteHosting.preferredRemote';
 const REMOTE_HOSTING_COMPARE_BASE_SETTING = 'remoteHosting.compareBase';
 const REMOTE_HOSTING_CUSTOM_PROVIDERS_SETTING = 'remoteHosting.customProviders';
 const DISCARD_CHANGES_AND_SWITCH_ACTION = 'Discard local changes and switch';
@@ -1421,8 +1426,8 @@ async function pushBranchByName(
     commandContext,
     `Publishing '${branchName}'…`,
     `Failed to publish '${branchName}'`,
-    getConfiguredPreferredRemoteName(),
-    true
+    { preferredRemoteName: getConfiguredPreferredRemoteName() },
+    { checkPrerequisites: true, ambiguousAttemptsRemaining: MAX_AMBIGUOUS_REMOTE_ATTEMPTS }
   );
 }
 
@@ -1437,9 +1442,19 @@ async function pushBranchChangesByName(
     commandContext,
     `Pushing '${branchName}'…`,
     `Failed to push '${branchName}'`,
-    getConfiguredPreferredRemoteName(),
-    true
+    { preferredRemoteName: getConfiguredPreferredRemoteName() },
+    { checkPrerequisites: true, ambiguousAttemptsRemaining: MAX_AMBIGUOUS_REMOTE_ATTEMPTS }
   );
+}
+
+interface PublishRemoteOptions {
+  preferredRemoteName?: string;
+  explicitRemoteName?: string;
+}
+
+interface PublishRecoveryState {
+  checkPrerequisites: boolean;
+  ambiguousAttemptsRemaining: number;
 }
 
 async function pushBranchWithRemoteRecovery(
@@ -1448,10 +1463,13 @@ async function pushBranchWithRemoteRecovery(
   commandContext: CommandContext,
   loadingTitle: string,
   errorPrefix: string,
-  preferredRemoteName: string | undefined,
-  allowRemoteRecovery: boolean
+  remoteOptions: PublishRemoteOptions,
+  recoveryState: PublishRecoveryState
 ): Promise<void> {
-  if (allowRemoteRecovery && !(await ensurePublishPrerequisites(repoRoot, branchName, commandContext))) {
+  if (
+    recoveryState.checkPrerequisites &&
+    !(await ensurePublishPrerequisites(repoRoot, branchName, commandContext))
+  ) {
     return;
   }
 
@@ -1459,7 +1477,7 @@ async function pushBranchWithRemoteRecovery(
     const pushResult = await commandContext.runWithLoadingIndicator(
       loadingTitle,
       () => commandContext.provider.withBusyBranch(repoRoot, branchName, () =>
-        pushBranchToRemote(repoRoot, branchName, { preferredRemoteName })
+        pushBranchToRemote(repoRoot, branchName, remoteOptions)
       )
     );
     await commandContext.showSuccessAndRefresh(buildSyncResultMessage(pushResult), {
@@ -1467,7 +1485,7 @@ async function pushBranchWithRemoteRecovery(
       forceFetchRemoteState: true,
     });
   } catch (error) {
-    if (allowRemoteRecovery && isNoRemoteConfiguredError(error)) {
+    if (recoveryState.ambiguousAttemptsRemaining > 0 && isNoRemoteConfiguredError(error)) {
       const addedRemote = await offerAddRemote(repoRoot, commandContext, getErrorMessage(error));
       if (!addedRemote) {
         return;
@@ -1479,13 +1497,14 @@ async function pushBranchWithRemoteRecovery(
         commandContext,
         loadingTitle,
         errorPrefix,
-        undefined,
-        false
+        {},
+        { checkPrerequisites: false, ambiguousAttemptsRemaining: 0 }
       );
       return;
     }
 
-    const ambiguousRemoteNames = allowRemoteRecovery ? getAmbiguousRemoteNames(error) : undefined;
+    const ambiguousRemoteNames =
+      recoveryState.ambiguousAttemptsRemaining > 0 ? getAmbiguousRemoteNames(error) : undefined;
     if (ambiguousRemoteNames) {
       const remoteName = await promptForPublishRemote(repoRoot, branchName, ambiguousRemoteNames);
       if (!remoteName) {
@@ -1499,8 +1518,11 @@ async function pushBranchWithRemoteRecovery(
         commandContext,
         loadingTitle,
         errorPrefix,
-        remoteName,
-        true
+        { preferredRemoteName: remoteOptions.preferredRemoteName, explicitRemoteName: remoteName },
+        {
+          checkPrerequisites: false,
+          ambiguousAttemptsRemaining: recoveryState.ambiguousAttemptsRemaining - 1,
+        }
       );
       return;
     }
@@ -1514,32 +1536,28 @@ async function ensurePublishPrerequisites(
   branchName: string,
   commandContext: CommandContext
 ): Promise<boolean> {
-  if (typeof getRemoteDetails === 'function') {
-    const remoteDetails = await getRemoteDetails(repoRoot).catch(() => undefined);
-    if (remoteDetails && remoteDetails.length === 0) {
-      const addedRemote = await offerAddRemote(
-        repoRoot,
-        commandContext,
-        `This repository has no git remote configured, so '${branchName}' cannot be published. Add a remote to continue.`
-      );
-      if (!addedRemote) {
-        return false;
-      }
+  const branches = await getBranches(repoRoot).catch(() => undefined);
+  const branch = branches?.find((candidate) => candidate.name === branchName);
+  if (branch && !branch.lastCommitDate) {
+    const action = await vscode.window.showErrorMessage(
+      `Branch '${branchName}' has no commits yet. Create an initial commit first, then publish it.`,
+      OPEN_SOURCE_CONTROL_ACTION
+    );
+    if (action === OPEN_SOURCE_CONTROL_ACTION) {
+      await vscode.commands.executeCommand('workbench.view.scm');
     }
+
+    return false;
   }
 
-  if (typeof getBranches === 'function') {
-    const branches = await getBranches(repoRoot).catch(() => undefined);
-    const branch = branches?.find((candidate) => candidate.name === branchName);
-    if (branch && !branch.lastCommitDate) {
-      const action = await vscode.window.showErrorMessage(
-        `Branch '${branchName}' has no commits yet. Create an initial commit first, then publish it.`,
-        OPEN_SOURCE_CONTROL_ACTION
-      );
-      if (action === OPEN_SOURCE_CONTROL_ACTION) {
-        await vscode.commands.executeCommand('workbench.view.scm');
-      }
-
+  const remoteDetails = await getRemoteDetails(repoRoot).catch(() => undefined);
+  if (remoteDetails && remoteDetails.length === 0) {
+    const addedRemote = await offerAddRemote(
+      repoRoot,
+      commandContext,
+      `This repository has no git remote configured, so '${branchName}' cannot be published. Add a remote to continue.`
+    );
+    if (!addedRemote) {
       return false;
     }
   }
@@ -1557,7 +1575,7 @@ async function offerAddRemote(
     return false;
   }
 
-  return promptAndAddRemote(repoRoot, commandContext);
+  return promptAndAddRemote(repoRoot, commandContext, { suppressSuccessMessage: true });
 }
 
 function isNoRemoteConfiguredError(error: unknown): boolean {
@@ -1588,10 +1606,7 @@ async function promptForPublishRemote(
   branchName: string,
   fallbackRemoteNames: readonly string[]
 ): Promise<string | undefined> {
-  const remoteDetails =
-    typeof getRemoteDetails === 'function'
-      ? await getRemoteDetails(repoRoot).catch(() => undefined)
-      : undefined;
+  const remoteDetails = await getRemoteDetails(repoRoot).catch(() => undefined);
   const items = (remoteDetails?.length ? remoteDetails : undefined) ?? fallbackRemoteNames.map((remoteName) => ({
     name: remoteName,
     fetchUrl: '',
@@ -2230,21 +2245,11 @@ async function resolveRemoteHostingCompareBaseBranchName(
   });
 }
 
-function getConfiguredPreferredRemoteName(): string | undefined {
-  const preferredRemote = vscode.workspace
-    .getConfiguration('gitBranchesPanel')
-    .get<string>(REMOTE_HOSTING_PREFERRED_REMOTE_SETTING, '')
-    .trim();
-
-  return preferredRemote || undefined;
-}
-
 function getRemoteHostingConfiguration(): RemoteHostingConfiguration {
   const configuration = vscode.workspace.getConfiguration('gitBranchesPanel');
-  const preferredRemote = configuration.get<string>(REMOTE_HOSTING_PREFERRED_REMOTE_SETTING, '').trim();
 
   return {
-    preferredRemote: preferredRemote || undefined,
+    preferredRemote: getConfiguredPreferredRemoteName(),
     compareBase: configuration.get<CompareBaseStrategy>(
       REMOTE_HOSTING_COMPARE_BASE_SETTING,
       'defaultBranch'

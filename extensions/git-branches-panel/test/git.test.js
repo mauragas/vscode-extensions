@@ -75,6 +75,7 @@ const {
   stashStagedChanges,
   stashSilently,
   syncBranch,
+  pullBranchChanges,
   forcePushBranch,
 } = require('../out/git.js');
 
@@ -1815,6 +1816,62 @@ test('pushBranch uses the preferred remote when multiple remotes exist without o
   assert.equal(hasRef(remoteRoots.alpha, 'refs/heads/main'), false);
 });
 
+test('pushBranch prefers origin over the preferred remote when publishing', async (t) => {
+  const { repoRoot, remoteRoots } = createRepositoryWithBareRemotes(t, ['origin', 'beta']);
+
+  const pushResult = await pushBranch(repoRoot, 'main', { preferredRemoteName: 'beta' });
+
+  assert.equal(pushResult.upstreamName, 'origin/main');
+  assert.equal(hasRef(remoteRoots.origin, 'refs/heads/main'), true);
+  assert.equal(hasRef(remoteRoots.beta, 'refs/heads/main'), false);
+});
+
+test('pushBranch uses the explicit remote over origin when publishing', async (t) => {
+  const { repoRoot, remoteRoots } = createRepositoryWithBareRemotes(t, ['origin', 'beta']);
+
+  const pushResult = await pushBranch(repoRoot, 'main', { explicitRemoteName: 'beta' });
+
+  assert.equal(pushResult.upstreamName, 'beta/main');
+  assert.equal(hasRef(remoteRoots.beta, 'refs/heads/main'), true);
+  assert.equal(hasRef(remoteRoots.origin, 'refs/heads/main'), false);
+});
+
+test('syncBranch rejects untracked branches in ambiguous repositories with the not-tracking message', async (t) => {
+  const { repoRoot } = createRepositoryWithBareRemotes(t, ['alpha', 'beta']);
+
+  runGit(repoRoot, ['checkout', '-b', 'feature/offline']);
+  commitFile(repoRoot, 'offline.txt', 'offline\n', 'Add offline work');
+
+  await assert.rejects(
+    syncBranch(repoRoot, 'feature/offline'),
+    /not tracking a remote branch yet\. Publish it first\./i
+  );
+});
+
+test('pullBranchChanges rejects untracked branches in repositories without remotes with the not-tracking message', async (t) => {
+  const repoRoot = createTempRepository(t);
+
+  runGit(repoRoot, ['checkout', '-b', 'feature/offline']);
+  commitFile(repoRoot, 'offline.txt', 'offline\n', 'Add offline work');
+
+  await assert.rejects(
+    pullBranchChanges(repoRoot, 'feature/offline'),
+    /not tracking a remote branch yet\. Publish it first\./i
+  );
+});
+
+test('forcePushBranch rejects untracked branches in ambiguous repositories with the publish-first message', async (t) => {
+  const { repoRoot } = createRepositoryWithBareRemotes(t, ['alpha', 'beta']);
+
+  runGit(repoRoot, ['checkout', '-b', 'feature/offline']);
+  commitFile(repoRoot, 'offline.txt', 'offline\n', 'Add offline work');
+
+  await assert.rejects(
+    forcePushBranch(repoRoot, 'feature/offline'),
+    /Publish it before force-pushing with lease\./i
+  );
+});
+
 test('pushBranch rejects unborn branches that have no commits yet', async (t) => {
   const repoRoot = mkdtempSync(join(tmpdir(), 'git-branches-panel-local-'));
   const remoteRoot = mkdtempSync(join(tmpdir(), 'git-branches-panel-remote-'));
@@ -1829,6 +1886,32 @@ test('pushBranch rejects unborn branches that have no commits yet', async (t) =>
   runGit(repoRoot, ['init', '-b', 'main']);
   configureRepository(repoRoot);
   runGit(repoRoot, ['remote', 'add', 'origin', remoteRoot]);
+
+  await assert.rejects(pushBranch(repoRoot, 'main'), /has no commits yet/i);
+});
+
+test('pushBranch rejects unborn branches even when the remote branch already exists', async (t) => {
+  const repoRoot = mkdtempSync(join(tmpdir(), 'git-branches-panel-local-'));
+  const remoteRoot = mkdtempSync(join(tmpdir(), 'git-branches-panel-remote-'));
+  const seedRoot = mkdtempSync(join(tmpdir(), 'git-branches-panel-seed-'));
+
+  t.after(() => {
+    rmSync(repoRoot, { recursive: true, force: true });
+    rmSync(remoteRoot, { recursive: true, force: true });
+    rmSync(seedRoot, { recursive: true, force: true });
+  });
+
+  runGit(remoteRoot, ['init', '--bare']);
+  runGit(remoteRoot, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+  runGit(seedRoot, ['init', '-b', 'main']);
+  configureRepository(seedRoot);
+  commitFile(seedRoot, 'README.md', '# Seed\n', 'Seed commit');
+  runGit(seedRoot, ['push', remoteRoot, 'main']);
+
+  runGit(repoRoot, ['init', '-b', 'main']);
+  configureRepository(repoRoot);
+  runGit(repoRoot, ['remote', 'add', 'origin', remoteRoot]);
+  runGit(repoRoot, ['fetch', 'origin']);
 
   await assert.rejects(pushBranch(repoRoot, 'main'), /has no commits yet/i);
 });

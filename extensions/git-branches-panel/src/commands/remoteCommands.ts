@@ -77,9 +77,14 @@ async function handleAddRemote(
   await promptAndAddRemote(repoRoot, commandContext);
 }
 
+export interface PromptAndAddRemoteOptions {
+  suppressSuccessMessage?: boolean;
+}
+
 export async function promptAndAddRemote(
   repoRoot: string,
-  commandContext: CommandContext
+  commandContext: CommandContext,
+  options: PromptAndAddRemoteOptions = {}
 ): Promise<boolean> {
   const existingRemoteNames = new Set(await getRemotes(repoRoot));
   const remoteNameInput = await vscode.window.showInputBox({
@@ -121,16 +126,22 @@ export async function promptAndAddRemote(
       await setRemotePushUrl(repoRoot, remoteName, pushUrl);
     }
 
-    await commandContext.showSuccessAndRefresh(
-      pushUrl && pushUrl !== fetchUrl
-        ? `Added remote '${remoteName}' with separate fetch and push URLs.`
-        : `Added remote '${remoteName}'.`,
-      {
-        sections: [...REMOTE_SECTIONS_TO_REFRESH],
-        repoRoots: [repoRoot],
-        fetchRemoteState: false,
-      }
-    );
+    const refreshOptions = {
+      sections: [...REMOTE_SECTIONS_TO_REFRESH],
+      repoRoots: [repoRoot],
+      fetchRemoteState: false,
+    };
+
+    if (options.suppressSuccessMessage) {
+      await commandContext.refresh(refreshOptions);
+    } else {
+      await commandContext.showSuccessAndRefresh(
+        pushUrl && pushUrl !== fetchUrl
+          ? `Added remote '${remoteName}' with separate fetch and push URLs.`
+          : `Added remote '${remoteName}'.`,
+        refreshOptions
+      );
+    }
     return true;
   } catch (error) {
     commandContext.showCommandError(`Failed to add remote '${remoteName}'`, error);
@@ -377,6 +388,13 @@ function resolveSuggestedRemoteName(
   return existingRemoteNames.has('upstream') ? undefined : 'upstream';
 }
 
+const DEFAULT_GITHUB_HOST = 'github.com';
+
+interface GitHubOwnerIdentity {
+  login: string;
+  host: string;
+}
+
 async function resolveSuggestedRemoteUrl(
   repoRoot: string,
   isFirstRemote: boolean
@@ -385,29 +403,37 @@ async function resolveSuggestedRemoteUrl(
     return undefined;
   }
 
-  const repoName = basename(repoRoot);
+  const repoName = sanitizeGitHubRepositoryName(basename(repoRoot));
   if (!repoName) {
     return undefined;
   }
 
-  const ownerLogin = await resolveGitHubOwnerLogin(repoRoot);
-  return ownerLogin ? `https://github.com/${ownerLogin}/${repoName}.git` : undefined;
+  const owner = await resolveGitHubOwnerIdentity(repoRoot);
+  return owner ? `https://${owner.host}/${owner.login}/${repoName}.git` : undefined;
 }
 
-async function resolveGitHubOwnerLogin(repoRoot: string): Promise<string | undefined> {
-  const sessionLogin = await resolveGitHubSessionLogin();
-  if (sessionLogin) {
-    return sessionLogin;
+function sanitizeGitHubRepositoryName(value: string): string | undefined {
+  const normalized = value.trim().replace(/\.git$/iu, '');
+  if (!normalized || normalized.length > 100 || normalized === '.' || normalized === '..') {
+    return undefined;
   }
 
-  if (typeof readGitConfig === 'function') {
-    const configuredLogin = (await readGitConfig(repoRoot, 'github.user').catch(() => null))?.trim();
-    if (isGitHubLogin(configuredLogin)) {
-      return configuredLogin;
-    }
+  return /^[A-Za-z0-9._-]+$/u.test(normalized) ? normalized : undefined;
+}
+
+async function resolveGitHubOwnerIdentity(repoRoot: string): Promise<GitHubOwnerIdentity | undefined> {
+  const sessionIdentity = await resolveGitHubSessionIdentity();
+  if (sessionIdentity) {
+    return sessionIdentity;
   }
 
-  return resolveGhCliUserLogin();
+  const configuredLogin = (await readGitConfig(repoRoot, 'github.user').catch(() => null))?.trim();
+  if (isGitHubLogin(configuredLogin)) {
+    return { login: configuredLogin, host: DEFAULT_GITHUB_HOST };
+  }
+
+  const ghLogin = await resolveGhCliUserLogin();
+  return ghLogin ? { login: ghLogin, host: DEFAULT_GITHUB_HOST } : undefined;
 }
 
 const GITHUB_SESSION_SCOPE_SETS: readonly (readonly string[])[] = [
@@ -415,27 +441,22 @@ const GITHUB_SESSION_SCOPE_SETS: readonly (readonly string[])[] = [
   ['read:user'],
   ['repo'],
   ['repo', 'workflow'],
-  ['read:user', 'repo', 'user:email', 'workflow'],
 ];
 
-async function resolveGitHubSessionLogin(): Promise<string | undefined> {
-  if (typeof vscode.authentication?.getSession !== 'function') {
-    return undefined;
-  }
-
+async function resolveGitHubSessionIdentity(): Promise<GitHubOwnerIdentity | undefined> {
   // An existing GitHub session may have been created with arbitrary scopes
   // (for example by Copilot), and different scope sets return different
   // sessions, some of which carry a display name instead of the login.
-  // Try several scope sets and accept the first account that yields a
+  // Try a few common scope sets and accept the first account that yields a
   // plausible login; never prompt to create a session.
   for (const scopes of GITHUB_SESSION_SCOPE_SETS) {
     try {
       const session = await vscode.authentication.getSession('github', [...scopes], {
         createIfNone: false,
       });
-      const login = pickGitHubLogin(session?.account?.label, session?.account?.id);
-      if (login) {
-        return login;
+      const identity = pickGitHubIdentity(session?.account?.label, session?.account?.id);
+      if (identity) {
+        return identity;
       }
     } catch {
       // Fall through to the next lookup / config fallback.
@@ -445,21 +466,34 @@ async function resolveGitHubSessionLogin(): Promise<string | undefined> {
   return undefined;
 }
 
-function pickGitHubLogin(...candidates: readonly (string | undefined)[]): string | undefined {
+function pickGitHubIdentity(...candidates: readonly (string | undefined)[]): GitHubOwnerIdentity | undefined {
   for (const candidate of candidates) {
     if (!candidate) {
       continue;
     }
 
     // GitHub Enterprise labels append " - <host>" to the login.
-    const login = candidate.split(' - ')[0]?.trim();
+    const [loginPart, hostPart] = candidate.split(' - ');
+    const login = loginPart?.trim();
+    if (!isGitHubLogin(login)) {
+      continue;
+    }
 
-    if (isGitHubLogin(login) && !/^\d+$/u.test(login)) {
-      return login;
+    const host = hostPart?.trim();
+    if (host === undefined) {
+      return { login, host: DEFAULT_GITHUB_HOST };
+    }
+
+    if (isGitHubHost(host)) {
+      return { login, host };
     }
   }
 
   return undefined;
+}
+
+function isGitHubHost(value: string): boolean {
+  return /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/u.test(value);
 }
 
 async function resolveGhCliUserLogin(): Promise<string | undefined> {
@@ -500,13 +534,18 @@ function parseGhHostsUserLogin(content: string): string | undefined {
       continue;
     }
 
+    if (/^\s*(#|$)/u.test(rawLine)) {
+      continue;
+    }
+
     if (/^\S/u.test(rawLine)) {
       break;
     }
 
-    const userMatch = rawLine.match(/^\s+user:\s*(\S+)\s*$/u);
-    if (userMatch?.[1]) {
-      return isGitHubLogin(userMatch[1]) ? userMatch[1] : undefined;
+    const userMatch = rawLine.match(/^\s+user:\s*(?:"([^"]+)"|'([^']+)'|(\S+))\s*$/u);
+    const login = userMatch?.[1] ?? userMatch?.[2] ?? userMatch?.[3];
+    if (login) {
+      return isGitHubLogin(login) ? login : undefined;
     }
   }
 
@@ -514,7 +553,11 @@ function parseGhHostsUserLogin(content: string): string | undefined {
 }
 
 function isGitHubLogin(value: string | null | undefined): value is string {
-  return Boolean(value) && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/u.test(value as string);
+  return (
+    Boolean(value) &&
+    !/^\d+$/u.test(value as string) &&
+    /^(?!.*--)[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/u.test(value as string)
+  );
 }
 
 function validateRemoteNameInput(

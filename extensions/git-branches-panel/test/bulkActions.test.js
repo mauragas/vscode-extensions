@@ -213,6 +213,12 @@ function createBulkActionsModule({ vscodeState, gitMock, gitSharedMock = { async
     '../git': gitMock,
     '../git/shared': gitSharedMock,
     './conflictRecovery': conflictRecoveryMock,
+    './shared': {
+      getConfiguredPreferredRemoteName() {
+        const value = vscodeState.configurationValues['remoteHosting.preferredRemote'];
+        return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+      },
+    },
   });
 
   bulkActions.registerBulkActionCommands({ subscriptions: [] }, commandContext.context);
@@ -1343,8 +1349,9 @@ test('pullAllLocalBranches pulls tracked branches from the Local section and rep
   assert.match(vscodeState.warningMessages.at(-1).message, /Needs publishing: feature\/publish/);
 });
 
-test('pushFolderBranches pushes tracked branches and publishes unpublished descendants', async () => {
+test('pushFolderBranches pushes tracked branches, publishes unpublished descendants, and passes the configured preferred remote', async () => {
   const vscodeState = createVscodeState();
+  vscodeState.configurationValues['remoteHosting.preferredRemote'] = 'beta';
   vscodeState.warningResponses.push('Push');
   const fetchRemoteStateCalls = [];
   const pushBranchCalls = [];
@@ -1423,12 +1430,12 @@ test('pushFolderBranches pushes tracked branches and publishes unpublished desce
     {
       repoRoot: '/repo',
       branchName: 'feature/refresh',
-      options: { refreshRemoteState: false },
+      options: { refreshRemoteState: false, preferredRemoteName: 'beta' },
     },
     {
       repoRoot: '/repo',
       branchName: 'feature/publish',
-      options: { refreshRemoteState: false },
+      options: { refreshRemoteState: false, preferredRemoteName: 'beta' },
     },
   ]);
   assert.deepEqual(commandContext.state.refreshCalls, [

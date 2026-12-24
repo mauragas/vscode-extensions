@@ -128,6 +128,9 @@ function createCommandContext() {
       async requireRepoRoot() {
         return '/repo';
       },
+      async refresh(options = {}) {
+        state.refreshes.push({ message: undefined, options });
+      },
       async showSuccessAndRefresh(message, options = {}) {
         state.refreshes.push({ message, options });
       },
@@ -160,6 +163,7 @@ function createRemoteCommandsModule(vscodeState, gitOverrides = {}) {
       ],
       getRemotes: async () => ['origin'],
       parseCustomRemoteHostingProviders: () => [],
+      readGitConfig: async () => null,
       removeRemote: async () => {},
       renameRemote: async () => {},
       resolveHostedRepository: (remoteInfo) => ({
@@ -279,7 +283,6 @@ test('addRemote prefills the GitHub URL from github.user config when there is no
     ['read:user'],
     ['repo'],
     ['repo', 'workflow'],
-    ['read:user', 'repo', 'user:email', 'workflow'],
   ]);
   assert.equal(vscodeState.inputBoxRequests[0].value, 'origin');
   assert.equal(vscodeState.inputBoxRequests[1].value, 'https://github.com/octocat/repo.git');
@@ -289,7 +292,7 @@ test('addRemote prefills the GitHub URL from github.user config when there is no
   assert.equal(commandContext.state.refreshes.length, 1);
 });
 
-test('addRemote finds the GitHub login via another session scope set when the first session has no usable login', async () => {
+test('addRemote finds the GitHub login via another session scope set and preserves the Enterprise host when the first session has no usable login', async () => {
   const vscodeState = createVscodeState();
   vscodeState.githubSessionsByScopeKey = {
     '': { account: { label: 'Karolis Mauragas', id: '12345' } },
@@ -310,9 +313,9 @@ test('addRemote finds the GitHub login via another session scope set when the fi
     repoRoot: '/repo',
   });
 
-  assert.equal(vscodeState.inputBoxRequests[1].value, 'https://github.com/octocat/repo.git');
+  assert.equal(vscodeState.inputBoxRequests[1].value, 'https://ghe.example.com/octocat/repo.git');
   assert.deepEqual(addCalls, [
-    { repoRoot: '/repo', remoteName: 'origin', remoteUrl: 'https://github.com/octocat/repo.git' },
+    { repoRoot: '/repo', remoteName: 'origin', remoteUrl: 'https://ghe.example.com/octocat/repo.git' },
   ]);
   assert.equal(commandContext.state.refreshes.length, 1);
 });
@@ -325,7 +328,17 @@ test('addRemote prefills the GitHub URL from the gh CLI hosts config when no ses
 
   writeFileSync(
     join(ghConfigDir, 'hosts.yml'),
-    ['github.com:', '    git_protocol: https', '    users:', '        hubot:', '    user: hubot', ''].join('\n')
+    [
+      '# gh hosts',
+      'github.com:',
+      '# active user',
+      '    git_protocol: https',
+      '    users:',
+      '        hubot:',
+      '    # the signed-in user',
+      '    user: "hubot"',
+      '',
+    ].join('\n')
   );
   process.env.GH_CONFIG_DIR = ghConfigDir;
 
@@ -356,6 +369,49 @@ test('addRemote prefills the GitHub URL from the gh CLI hosts config when no ses
     }
     rmSync(ghConfigDir, { recursive: true, force: true });
   }
+});
+
+test('addRemote does not prefill a GitHub URL when the repository folder name is not a valid repository name', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.githubSession = { account: { label: 'mauragas' } };
+
+  createRemoteCommandsModule(vscodeState, {
+    getRemotes: async () => [],
+    addRemote: async () => {},
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.addRemote']({
+    nodeType: 'section',
+    containerScope: 'remoteConfig',
+    repoRoot: '/repo/my repo',
+  });
+
+  assert.equal(vscodeState.inputBoxRequests[0].value, 'origin');
+  assert.equal(vscodeState.inputBoxRequests[1].value, undefined);
+});
+
+test('addRemote strips a trailing .git suffix when prefilling the GitHub URL from the folder name', async () => {
+  const vscodeState = createVscodeState();
+  vscodeState.githubSession = { account: { label: 'mauragas' } };
+  const addCalls = [];
+
+  createRemoteCommandsModule(vscodeState, {
+    getRemotes: async () => [],
+    addRemote: async (repoRoot, remoteName, remoteUrl) => {
+      addCalls.push({ repoRoot, remoteName, remoteUrl });
+    },
+  });
+
+  await vscodeState.registeredCommands['gitBranchesPanel.addRemote']({
+    nodeType: 'section',
+    containerScope: 'remoteConfig',
+    repoRoot: '/repo/code-quality.git',
+  });
+
+  assert.equal(vscodeState.inputBoxRequests[1].value, 'https://github.com/mauragas/code-quality.git');
+  assert.deepEqual(addCalls, [
+    { repoRoot: '/repo/code-quality.git', remoteName: 'origin', remoteUrl: 'https://github.com/mauragas/code-quality.git' },
+  ]);
 });
 
 test('addRemote can target the clicked repository item directly', async () => {
