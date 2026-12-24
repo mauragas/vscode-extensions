@@ -33,9 +33,11 @@ jobs:
         with:
           node-version: 22
 
-      # Each extension carries its own independent version in its own
-      # package.json. A release is created only when that extension's
-      # version has no published GitHub Release yet.
+      # On every push to main, each extension's version is the newest
+      # "## [<version>]" heading in its own CHANGELOG.md. If no release
+      # exists for that version yet, a tag and release are created below.
+      # The changelog version must match package.json, since the .vsix
+      # is built (and named) from package.json.
       - name: Resolve release version
         id: version
         env:
@@ -43,10 +45,17 @@ jobs:
           PACKAGE_NAME: ${{ matrix.name }}
           PACKAGE_DIR: ${{ matrix.dir }}
         run: |
-          VERSION=$(node -p "require('./$PACKAGE_DIR/package.json').version")
+          VERSION=$(grep -m 1 -oE '^## \[[0-9][^]]*\]' "$PACKAGE_DIR/CHANGELOG.md" \
+            | sed -e 's/^## \[//' -e 's/\]$//')
 
           if [[ -z "$VERSION" ]]; then
-            echo "Extension version is empty for $PACKAGE_NAME." >&2
+            echo "No version heading found in $PACKAGE_DIR/CHANGELOG.md for $PACKAGE_NAME." >&2
+            exit 1
+          fi
+
+          PACKAGE_VERSION=$(node -p "require('./$PACKAGE_DIR/package.json').version")
+          if [[ "$VERSION" != "$PACKAGE_VERSION" ]]; then
+            echo "Changelog version $VERSION does not match package.json version $PACKAGE_VERSION for $PACKAGE_NAME." >&2
             exit 1
           fi
 
@@ -118,8 +127,22 @@ jobs:
           echo "$NOTES" >> "$GITHUB_OUTPUT"
           echo "EOF" >> "$GITHUB_OUTPUT"
 
-      # tag_name is the GitHub Release identifier; GitHub creates the
-      # underlying tag ref for a release when it does not exist.
+      - name: Create Git tag
+        if: steps.version.outputs.should_release == 'true'
+        env:
+          RELEASE_ID: ${{ steps.version.outputs.release_id }}
+          PACKAGE_NAME: ${{ matrix.name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if git ls-remote --tags origin "refs/tags/$RELEASE_ID" | grep -q .; then
+            echo "Tag $RELEASE_ID already exists on origin; reusing it."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$RELEASE_ID" -m "Release $PACKAGE_NAME v$VERSION"
+            git push origin "refs/tags/$RELEASE_ID"
+          fi
+
       - name: Create GitHub Release
         if: steps.version.outputs.should_release == 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
