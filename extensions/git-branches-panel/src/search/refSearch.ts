@@ -222,7 +222,7 @@ function collectSearchCandidates(
       continue;
     }
 
-    if (node.kind === 'remote') {
+    if (node.kind === 'remote' || node.kind === 'empty') {
       continue;
     }
 
@@ -240,7 +240,7 @@ function filterNode(
     return doesBranchMatchFilter(node, filterState) ? node : undefined;
   }
 
-  if (node.kind === 'remote') {
+  if (node.kind === 'remote' || node.kind === 'empty') {
     return undefined;
   }
 

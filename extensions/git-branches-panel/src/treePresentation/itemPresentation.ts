@@ -95,6 +95,22 @@ export function buildTreeItemPresentation(
     };
   }
 
+  if (node.kind === 'empty') {
+    return {
+      nodeType: 'emptySectionItem',
+      label: node.label,
+      id: node.repoRoot
+        ? `repo:${node.repoRoot}:empty:${node.scope}`
+        : `empty:${node.scope}`,
+      contextValue: 'emptySectionItem',
+      collapsibleState: 'none',
+      icon: {},
+      containerPath: node.path,
+      containerScope: node.scope,
+      branchName: undefined,
+    };
+  }
+
   const nodeType = resolveNodeType(node.info);
   const syncStatus = shouldShowSyncStatus(nodeType) ? formatSyncStatus(node.info) : '';
   const description = buildTreeItemDescription(node.info, syncStatus);
@@ -860,7 +876,7 @@ function summarizeHookChildren(
       } else {
         hasDisabled = true;
       }
-    } else if (child.kind !== 'remote') {
+    } else if (child.kind === 'folder' || child.kind === 'section') {
       const nestedState = summarizeHookChildren(child.children);
       hasEnabled ||= nestedState.hasEnabled;
       hasDisabled ||= nestedState.hasDisabled;

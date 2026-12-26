@@ -8,6 +8,7 @@ import type {
   TreeBranch,
   TreeChildNode,
   TreeContainerScope,
+  TreeEmptySectionItem,
   TreeFolder,
   TreeRemote,
   TreeSection,
@@ -17,6 +18,33 @@ const branchNameCollator = new Intl.Collator(undefined, {
   numeric: true,
   sensitivity: 'base',
 });
+
+const EMPTY_SECTION_LABELS: Record<TreeContainerScope, string> = {
+  local: 'No local branches',
+  remote: 'No remote branches',
+  remoteConfig: 'No remotes',
+  stash: 'No stashes',
+  worktree: 'No worktrees',
+  hook: 'No hooks',
+  tag: 'No tags',
+};
+
+export function getEmptySectionLabel(scope: TreeContainerScope): string {
+  return EMPTY_SECTION_LABELS[scope];
+}
+
+export function buildEmptySectionItem(
+  scope: TreeContainerScope,
+  repoRoot: string
+): TreeEmptySectionItem {
+  return {
+    kind: 'empty',
+    label: getEmptySectionLabel(scope),
+    path: `empty:${scope}`,
+    scope,
+    repoRoot,
+  };
+}
 
 export function buildRemoteTree(
   remotes: readonly RemoteConfigInfo[],
@@ -272,7 +300,7 @@ export function findFolderNode(
   repoRoot?: string
 ): TreeFolder | undefined {
   for (const node of nodes) {
-    if (node.kind === 'branch' || node.kind === 'remote') {
+    if (node.kind === 'branch' || node.kind === 'remote' || node.kind === 'empty') {
       continue;
     }
 

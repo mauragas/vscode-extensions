@@ -109,5 +109,19 @@ export interface TreeRemote {
   repoRoot: string;
 }
 
-export type TreeChildNode = TreeFolder | TreeBranch | TreeRemote;
-export type BranchTreeNode = TreeRepository | TreeSection | TreeFolder | TreeBranch | TreeRemote;
+export interface TreeEmptySectionItem {
+  kind: 'empty';
+  label: string;
+  path: string;
+  scope: TreeContainerScope;
+  repoRoot: string;
+}
+
+export type TreeChildNode = TreeFolder | TreeBranch | TreeRemote | TreeEmptySectionItem;
+export type BranchTreeNode =
+  | TreeRepository
+  | TreeSection
+  | TreeFolder
+  | TreeBranch
+  | TreeRemote
+  | TreeEmptySectionItem;

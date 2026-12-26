@@ -62,13 +62,15 @@ function toTreeItemCollapsibleState(
   }
 }
 
-function toIconPath(icon: TreeItemIconDescriptor): vscode.ThemeIcon | vscode.Uri {
+function toIconPath(
+  icon: TreeItemIconDescriptor
+): vscode.ThemeIcon | vscode.Uri | undefined {
   if (icon.resourcePath) {
     return vscode.Uri.file(path.join(__dirname, '..', 'resources', icon.resourcePath));
   }
 
   if (!icon.id) {
-    throw new Error('Tree item icon descriptor must define an id or resourcePath.');
+    return undefined;
   }
 
   return icon.colorId

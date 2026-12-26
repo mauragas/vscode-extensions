@@ -20,7 +20,7 @@ export function findContainerNode(
   containerKey: string
 ): TreeContainerNode | undefined {
   for (const node of nodes) {
-    if (node.kind === 'branch' || node.kind === 'remote') {
+    if (node.kind === 'branch' || node.kind === 'remote' || node.kind === 'empty') {
       continue;
     }
 
@@ -46,7 +46,7 @@ export function collectDescendantBranches(node: TreeContainerNode): TreeBranch[]
       continue;
     }
 
-    if (child.kind === 'remote') {
+    if (child.kind === 'remote' || child.kind === 'empty') {
       continue;
     }
 

@@ -13,7 +13,8 @@ export type NodeType =
   | 'tag'
   | 'stash'
   | 'hook'
-  | 'worktree';
+  | 'worktree'
+  | 'emptySectionItem';
 
 export type TreeItemCollapsibleKind = 'expanded' | 'collapsed' | 'none';
 export type TreeContainerNode = Extract<BranchTreeNode, { kind: 'repository' | 'section' | 'folder' }>;

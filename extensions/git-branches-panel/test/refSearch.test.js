@@ -226,6 +226,38 @@ test('findMatchingRefs ranks exact matches first and can include hooks when enab
   assert.equal(hookResults[0].node.info.scope, 'hook');
 });
 
+test('filterTreeNodes and findMatchingRefs ignore empty-section placeholders', () => {
+  const treeWithEmptySection = [
+    {
+      kind: 'section',
+      label: 'Tags',
+      path: 'section:tags',
+      scope: 'tag',
+      repoRoot: '/repo-a',
+      children: [
+        {
+          kind: 'empty',
+          label: 'No tags',
+          path: 'empty:tag',
+          scope: 'tag',
+          repoRoot: '/repo-a',
+        },
+      ],
+    },
+    ...createSampleTree(),
+  ];
+
+  const filteredTree = filterTreeNodes(treeWithEmptySection, createRefFilterState('main'));
+
+  // The Tags section contained only a placeholder, so filtering drops it entirely.
+  assert.equal(filteredTree.some((node) => node.label === 'Tags'), false);
+  assert.equal(JSON.stringify(filteredTree).includes('No tags'), false);
+  assert.deepEqual(
+    findMatchingRefs(treeWithEmptySection, 'main').map((result) => result.node.fullName),
+    ['main', 'origin/main']
+  );
+});
+
 test('findMatchingRefs supports the needs-attention states through query flags', () => {
   const staleResults = findMatchingRefs(createSampleTree(), 'state:stale', {
     includeHooks: false,

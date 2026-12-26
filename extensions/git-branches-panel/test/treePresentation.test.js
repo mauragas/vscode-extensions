@@ -1321,3 +1321,61 @@ test('findDescendantBranches uses unique folder keys so matching paths in differ
   assert.deepEqual(localReleaseBranches.map((branch) => branch.fullName), ['release/1.0']);
   assert.deepEqual(tagReleaseBranches.map((branch) => branch.fullName), ['release/v1.0.0']);
 });
+
+test('buildTreeItemPresentation renders empty-section placeholders as inert leaves', () => {
+  const emptyPresentation = buildTreeItemPresentation({
+    kind: 'empty',
+    label: 'No tags',
+    path: 'empty:tag',
+    scope: 'tag',
+    repoRoot: '/repo',
+  });
+  const hooksSectionWithEmptyChild = buildTreeItemPresentation({
+    kind: 'section',
+    label: 'Hooks',
+    path: 'section:hooks',
+    scope: 'hook',
+    repoRoot: '/repo',
+    children: [
+      {
+        kind: 'empty',
+        label: 'No hooks',
+        path: 'empty:hook',
+        scope: 'hook',
+        repoRoot: '/repo',
+      },
+    ],
+  });
+  const sectionWithEmptyChild = {
+    kind: 'section',
+    label: 'Tags',
+    path: 'section:tags',
+    scope: 'tag',
+    repoRoot: '/repo',
+    children: [
+      {
+        kind: 'empty',
+        label: 'No tags',
+        path: 'empty:tag',
+        scope: 'tag',
+        repoRoot: '/repo',
+      },
+    ],
+  };
+
+  assert.equal(emptyPresentation.nodeType, 'emptySectionItem');
+  assert.equal(emptyPresentation.label, 'No tags');
+  assert.equal(emptyPresentation.id, 'repo:/repo:empty:tag');
+  assert.equal(emptyPresentation.contextValue, 'emptySectionItem');
+  assert.equal(emptyPresentation.collapsibleState, 'none');
+  assert.equal(emptyPresentation.icon.id, undefined);
+  assert.equal(emptyPresentation.icon.resourcePath, undefined);
+  assert.equal(emptyPresentation.command, undefined);
+  assert.equal(emptyPresentation.branchName, undefined);
+  assert.equal(emptyPresentation.containerScope, 'tag');
+
+  // Summarizing hook children must tolerate the placeholder instead of recursing into it.
+  assert.equal(hooksSectionWithEmptyChild.contextValue, 'hooksSection');
+  assert.deepEqual(findDescendantBranches([sectionWithEmptyChild], 'repo:/repo:section:tags'), []);
+  assert.equal(findContainerNode([sectionWithEmptyChild], 'repo:/repo:section:tags').label, 'Tags');
+});

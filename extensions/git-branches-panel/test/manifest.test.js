@@ -64,8 +64,8 @@ function getKeybindings(commandId) {
   );
 }
 
-test('package manifest exposes the 2.5.2 multi-repo, source-update, search, remote-host, history, remote-management, worktree, tag, and advanced-branch contributions', () => {
-  assert.equal(packageJson.version, '2.5.2');
+test('package manifest exposes the 2.6.0 multi-repo, source-update, search, remote-host, history, remote-management, worktree, tag, and advanced-branch contributions', () => {
+  assert.equal(packageJson.version, '2.6.0');
 
   const expectedCommands = [
     ['gitBranchesPanel.selectRepository', 'Select Active Repository'],
