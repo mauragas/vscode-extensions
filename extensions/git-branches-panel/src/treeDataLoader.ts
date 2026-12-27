@@ -1,5 +1,6 @@
 import {
   buildBranchTree,
+  buildEmptySectionItem,
   buildRemoteTree,
   buildRepositoryNode,
   isPublishableBranch,
@@ -354,17 +355,22 @@ export class BranchDataLoader {
 
     return BRANCH_SECTION_ORDER.filter(
       (section) => configuration.sectionVisibility[section]
-    ).map(
-      (section) =>
-        ({
-          kind: 'section',
-          label: BRANCH_SECTION_LABELS[section],
-          path: BRANCH_SECTION_PATHS[section],
-          scope: toTreeContainerScope(section),
-          repoRoot,
-          children: repositoryState.sectionStates[section].children,
-        }) satisfies TreeSection
-    );
+    ).map((section) => {
+      const sectionState = repositoryState.sectionStates[section];
+      const scope = toTreeContainerScope(section);
+
+      return {
+        kind: 'section',
+        label: BRANCH_SECTION_LABELS[section],
+        path: BRANCH_SECTION_PATHS[section],
+        scope,
+        repoRoot,
+        children:
+          sectionState.loaded && sectionState.children.length === 0
+            ? [buildEmptySectionItem(scope, repoRoot)]
+            : sectionState.children,
+      } satisfies TreeSection;
+    });
   }
 
   private async loadSection(

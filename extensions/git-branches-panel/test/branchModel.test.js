@@ -5,8 +5,10 @@ const {
   buildBranchDescription,
   buildBranchSections,
   buildBranchTree,
+  buildEmptySectionItem,
   findFolderNode,
   formatSyncStatus,
+  getEmptySectionLabel,
   parseUpstreamTrack,
   sortBranches,
 } = require('../out/branchModel.js');
@@ -346,6 +348,28 @@ test('buildBranchSections omits empty local, remote, stash, worktree, hook, or t
   assert.deepEqual(worktreeOnlySections.map((section) => section.label), ['Worktree']);
   assert.deepEqual(hookOnlySections.map((section) => section.label), ['Hooks']);
   assert.deepEqual(tagOnlySections.map((section) => section.label), ['Tags']);
+});
+
+test('buildEmptySectionItem labels each scope with its empty-section text', () => {
+  assert.deepEqual(
+    ['local', 'remote', 'remoteConfig', 'stash', 'worktree', 'hook', 'tag'].map(getEmptySectionLabel),
+    [
+      'No local branches',
+      'No remote branches',
+      'No remotes',
+      'No stashes',
+      'No worktrees',
+      'No hooks',
+      'No tags',
+    ]
+  );
+  assert.deepEqual(buildEmptySectionItem('hook', '/repo'), {
+    kind: 'empty',
+    label: 'No hooks',
+    path: 'empty:hook',
+    scope: 'hook',
+    repoRoot: '/repo',
+  });
 });
 
 test('buildBranchTree keeps sorted order when folder grouping is disabled', () => {

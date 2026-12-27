@@ -13,15 +13,17 @@ export type NodeType =
   | 'tag'
   | 'stash'
   | 'hook'
-  | 'worktree';
+  | 'worktree'
+  | 'emptySectionItem';
 
 export type TreeItemCollapsibleKind = 'expanded' | 'collapsed' | 'none';
 export type TreeContainerNode = Extract<BranchTreeNode, { kind: 'repository' | 'section' | 'folder' }>;
 
 export interface TreeItemIconDescriptor {
   id?: string;
-  colorId?: string;
   resourcePath?: string;
+  lightResourcePath?: string;
+  darkResourcePath?: string;
 }
 
 export interface TreeItemCommandDescriptor {

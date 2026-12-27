@@ -141,9 +141,13 @@ test('BranchDataLoader lazily loads sections and throttles explicit remote fetch
     'Tags',
   ]);
   assert.ok(loader.getTreeData()[0].children.length > 0);
+  // Remote and Remotes have not been loaded yet, so they stay empty without a placeholder.
   assert.equal(loader.getTreeData()[1].children.length, 0);
   assert.equal(loader.getTreeData()[2].children.length, 0);
-  assert.equal(loader.getTreeData()[5].children.length, 0);
+  // Hooks was loaded by the default refresh and came back empty.
+  assert.equal(loader.getTreeData()[5].children.length, 1);
+  assert.equal(loader.getTreeData()[5].children[0].kind, 'empty');
+  assert.equal(loader.getTreeData()[5].children[0].label, 'No hooks');
 
   await loader.refresh({ sections: ['remote'] });
   assert.equal(calls.getRemoteBranches, 1);
@@ -349,7 +353,43 @@ test('BranchDataLoader shows the Hooks section even when no hooks are configured
   assert.equal(loader.isSectionLoaded('hooks'), true);
   assert.ok(hooksSection);
   assert.equal(hooksSection.label, 'Hooks');
-  assert.deepEqual(hooksSection.children, []);
+  assert.deepEqual(hooksSection.children, [
+    {
+      kind: 'empty',
+      label: 'No hooks',
+      path: 'empty:hook',
+      scope: 'hook',
+      repoRoot: '/repo',
+    },
+  ]);
+});
+
+test('BranchDataLoader shows an empty placeholder only for loaded sections with no items', async () => {
+  const { dependencies } = createDependencies({
+    getRemoteDetails: async () => [],
+  });
+  const loader = new BranchDataLoader(dependencies, () => 1_000);
+
+  await loader.refresh({ sections: ['stash', 'worktree', 'tags', 'remotes'], fetchRemoteState: false });
+
+  const sectionsByPath = new Map(loader.getTreeData().map((node) => [node.path, node]));
+
+  assert.deepEqual(sectionsByPath.get('section:stash').children, [
+    {
+      kind: 'empty',
+      label: 'No stashes',
+      path: 'empty:stash',
+      scope: 'stash',
+      repoRoot: '/repo',
+    },
+  ]);
+  assert.equal(sectionsByPath.get('section:worktree').children[0].label, 'No worktrees');
+  assert.equal(sectionsByPath.get('section:tags').children[0].label, 'No tags');
+  assert.equal(sectionsByPath.get('section:remotes').children[0].label, 'No remotes');
+  assert.equal(sectionsByPath.get('section:remotes').children[0].scope, 'remoteConfig');
+  // Local and Remote were not loaded by this refresh, so they have no placeholder yet.
+  assert.deepEqual(sectionsByPath.get('section:local').children, []);
+  assert.deepEqual(sectionsByPath.get('section:remote').children, []);
 });
 
 test('BranchDataLoader applies tagSortOrder independently from branch sortOrder', async () => {

@@ -747,6 +747,13 @@ function doesNodeMatchTreeItem(node: BranchTreeNode, item: BranchTreeItem): bool
         item.branchName === node.fullName &&
         matchesBranchNodeType(item.nodeType, node.info)
       );
+    case 'empty':
+      return (
+        item.nodeType === 'emptySectionItem' &&
+        item.repoRoot === node.repoRoot &&
+        item.containerPath === node.path &&
+        item.containerScope === node.scope
+      );
     default:
       return false;
   }

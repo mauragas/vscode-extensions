@@ -13,6 +13,7 @@ export type {
   TreeBranch,
   TreeRemote,
   TreeChildNode,
+  TreeEmptySectionItem,
   TreeFolder,
   TreeSection,
 } from './branchModel/types';
@@ -38,7 +39,9 @@ export {
   buildRepositoryNode,
   buildBranchSections,
   buildBranchTree,
+  buildEmptySectionItem,
   buildRemoteTree,
   findFolderNode,
+  getEmptySectionLabel,
   sortBranches,
 } from './branchModel/treeBuilder';
