@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 const test = require('node:test');
 
 const { buildBranchSections } = require('../out/branchModel.js');
@@ -8,6 +10,16 @@ const {
   findDescendantBranches,
   findContainerNode,
 } = require('../out/treePresentation.js');
+
+test('current branch light/dark SVG icons exist, share the git-branch glyph, and use fixed green fills', () => {
+  const readResource = (name) => readFileSync(join(__dirname, '..', 'resources', name), 'utf8');
+  const dark = readResource('branch-current-dark.svg');
+  const light = readResource('branch-current-light.svg');
+
+  assert.match(dark, /fill="#73C991"/);
+  assert.match(light, /fill="#587C0C"/);
+  assert.equal(light.replace(/fill="#[0-9A-F]+"/, ''), dark.replace(/fill="#[0-9A-F]+"/, ''));
+});
 
 test('buildBranchTooltipContent describes local, remote, stash, hook, tag, and worktree items', () => {
   const localTooltip = buildBranchTooltipContent({
@@ -740,8 +752,11 @@ test('buildTreeItemPresentation maps sections, folders, and branch types consist
   assert.equal(currentBranchPresentation.label, '▶ main');
   assert.equal(currentBranchPresentation.contextValue, 'publishableCurrentBranch');
   assert.equal(currentBranchPresentation.command, undefined);
-  assert.equal(currentBranchPresentation.icon.id, 'git-branch');
-  assert.equal(currentBranchPresentation.icon.colorId, 'gitDecoration.addedResourceForeground');
+  assert.equal(currentBranchPresentation.icon.id, undefined);
+  assert.equal(currentBranchPresentation.icon.colorId, undefined);
+  assert.equal(currentBranchPresentation.icon.resourcePath, undefined);
+  assert.equal(currentBranchPresentation.icon.lightResourcePath, 'branch-current-light.svg');
+  assert.equal(currentBranchPresentation.icon.darkResourcePath, 'branch-current-dark.svg');
 
   assert.equal(remoteBranchPresentation.nodeType, 'remoteBranch');
   assert.equal(remoteBranchPresentation.icon.id, 'cloud');

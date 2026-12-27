@@ -64,9 +64,16 @@ function toTreeItemCollapsibleState(
 
 function toIconPath(
   icon: TreeItemIconDescriptor
-): vscode.ThemeIcon | vscode.Uri | undefined {
+): vscode.ThemeIcon | vscode.Uri | { light: vscode.Uri; dark: vscode.Uri } | undefined {
+  if (icon.lightResourcePath && icon.darkResourcePath) {
+    return {
+      light: resourceUri(icon.lightResourcePath),
+      dark: resourceUri(icon.darkResourcePath),
+    };
+  }
+
   if (icon.resourcePath) {
-    return vscode.Uri.file(path.join(__dirname, '..', 'resources', icon.resourcePath));
+    return resourceUri(icon.resourcePath);
   }
 
   if (!icon.id) {
@@ -76,4 +83,8 @@ function toIconPath(
   return icon.colorId
     ? new vscode.ThemeIcon(icon.id, new vscode.ThemeColor(icon.colorId))
     : new vscode.ThemeIcon(icon.id);
+}
+
+function resourceUri(resourcePath: string): vscode.Uri {
+  return vscode.Uri.file(path.join(__dirname, '..', 'resources', resourcePath));
 }

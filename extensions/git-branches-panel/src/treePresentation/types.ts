@@ -23,6 +23,8 @@ export interface TreeItemIconDescriptor {
   id?: string;
   colorId?: string;
   resourcePath?: string;
+  lightResourcePath?: string;
+  darkResourcePath?: string;
 }
 
 export interface TreeItemCommandDescriptor {

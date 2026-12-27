@@ -702,9 +702,13 @@ function getItemIcon(
 
   switch (nodeType) {
     case 'currentBranch':
+      // A fixed-color SVG (light/dark variants) instead of a ThemeIcon:
+      // VS Code recolours codicons to the selection foreground when the
+      // row is selected, which would wash the green checkout colour out.
+      // File icons are rendered as images and keep their fill.
       return {
-        id: 'git-branch',
-        colorId: 'gitDecoration.addedResourceForeground',
+        lightResourcePath: 'branch-current-light.svg',
+        darkResourcePath: 'branch-current-dark.svg',
       };
     case 'missingUpstreamBranch':
       return {
