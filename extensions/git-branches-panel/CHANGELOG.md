@@ -2,9 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
-## [2.6.0] - 2026-12-26
+## [2.6.0] - 2026-12-27
 
 - Empty sections now show a placeholder row when expanded instead of a blank area: **Local** shows `No local branches`, **Remote** shows `No remote branches`, **Remotes** shows `No remotes`, **Stash** shows `No stashes`, **Worktree** shows `No worktrees`, **Hooks** shows `No hooks`, and **Tags** shows `No tags`. The placeholder appears only after a section has been loaded and found empty (sections that have not been loaded yet stay empty), is inert (no actions are offered for it), and is hidden while filtering or searching.
+- Tree status icons (current branch, active repository, folders containing the current branch, the upstream cloud, current tag, and active hooks in green; missing-upstream, stale-remote, prunable/locked-worktree, and enabled-but-inactive hook warnings in yellow; disabled hooks in grey) are now rendered from fixed-colour light/dark SVGs instead of coloured theme icons, so their semantic colour survives row selection — VS Code recolours codicons to the selection foreground, which previously washed the colour out on the selected row.
 
 ## [2.5.2] - 2026-12-24
 

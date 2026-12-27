@@ -62,9 +62,13 @@ function toTreeItemCollapsibleState(
   }
 }
 
-function toIconPath(
+export function toIconPath(
   icon: TreeItemIconDescriptor
 ): vscode.ThemeIcon | vscode.Uri | { light: vscode.Uri; dark: vscode.Uri } | undefined {
+  if (Boolean(icon.lightResourcePath) !== Boolean(icon.darkResourcePath)) {
+    throw new Error('Tree item icon descriptor must define both lightResourcePath and darkResourcePath.');
+  }
+
   if (icon.lightResourcePath && icon.darkResourcePath) {
     return {
       light: resourceUri(icon.lightResourcePath),
