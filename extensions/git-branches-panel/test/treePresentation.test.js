@@ -11,14 +11,44 @@ const {
   findContainerNode,
 } = require('../out/treePresentation.js');
 
-test('current branch light/dark SVG icons exist, share the git-branch glyph, and use fixed green fills', () => {
-  const readResource = (name) => readFileSync(join(__dirname, '..', 'resources', name), 'utf8');
-  const dark = readResource('branch-current-dark.svg');
-  const light = readResource('branch-current-light.svg');
+function assertFixedColorIcon(presentation, baseName) {
+  assert.equal(presentation.icon.id, undefined);
+  assert.equal(presentation.icon.lightResourcePath, `${baseName}-light.svg`);
+  assert.equal(presentation.icon.darkResourcePath, `${baseName}-dark.svg`);
+}
 
-  assert.match(dark, /fill="#73C991"/);
-  assert.match(light, /fill="#587C0C"/);
-  assert.equal(light.replace(/fill="#[0-9A-F]+"/, ''), dark.replace(/fill="#[0-9A-F]+"/, ''));
+test('fixed-colour light/dark SVG icons exist, share glyphs within each pair, and use the default theme fills', () => {
+  const readResource = (name) => readFileSync(join(__dirname, '..', 'resources', name), 'utf8');
+  // [base name, dark fill, light fill] — defaults for
+  // gitDecoration.addedResourceForeground (current), list.warningForeground
+  // (warning) and disabledForeground (disabled).
+  const variants = [
+    ['branch-current', '#73C991', '#587C0C'],
+    ['repo-active', '#73C991', '#587C0C'],
+    ['folder-current', '#73C991', '#587C0C'],
+    ['cloud-current', '#73C991', '#587C0C'],
+    ['tag-current', '#73C991', '#587C0C'],
+    ['tools-active', '#73C991', '#587C0C'],
+    ['branch-warning', '#CCA700', '#855F00'],
+    ['folder-warning', '#CCA700', '#855F00'],
+    ['cloud-warning', '#CCA700', '#855F00'],
+    ['tools-warning', '#CCA700', '#855F00'],
+    ['lock-warning', '#CCA700', '#855F00'],
+    ['tools-disabled', '#CCCCCC', '#616161'],
+  ];
+
+  for (const [baseName, darkFill, lightFill] of variants) {
+    const dark = readResource(`${baseName}-dark.svg`);
+    const light = readResource(`${baseName}-light.svg`);
+
+    assert.match(dark, new RegExp(`fill="${darkFill}"`), `${baseName}-dark.svg fill`);
+    assert.match(light, new RegExp(`fill="${lightFill}"`), `${baseName}-light.svg fill`);
+    assert.equal(
+      light.replace(/fill="#[0-9A-F]+"/g, ''),
+      dark.replace(/fill="#[0-9A-F]+"/g, ''),
+      `${baseName} light/dark glyphs`
+    );
+  }
 });
 
 test('buildBranchTooltipContent describes local, remote, stash, hook, tag, and worktree items', () => {
@@ -353,11 +383,7 @@ test('buildTreeItemPresentation treats the current branch upstream as the remote
   );
 
   assert.equal(remoteTrackingCurrentPresentation.label, 'demo');
-  assert.equal(remoteTrackingCurrentPresentation.icon.id, 'cloud');
-  assert.equal(
-    remoteTrackingCurrentPresentation.icon.colorId,
-    'gitDecoration.addedResourceForeground'
-  );
+  assertFixedColorIcon(remoteTrackingCurrentPresentation, 'cloud-current');
 });
 
 test('buildTreeItemPresentation maps sections, folders, and branch types consistently', () => {
@@ -675,13 +701,11 @@ test('buildTreeItemPresentation maps sections, folders, and branch types consist
   assert.equal(inactiveRepositoryPresentation.nodeType, 'repository');
   assert.equal(inactiveRepositoryPresentation.contextValue, 'repository');
   assert.equal(inactiveRepositoryPresentation.icon.id, 'repo');
-  assert.equal(inactiveRepositoryPresentation.icon.colorId, undefined);
   assert.equal(inactiveRepositoryPresentation.collapsibleState, 'collapsed');
 
   assert.equal(activeRepositoryPresentation.nodeType, 'repository');
   assert.equal(activeRepositoryPresentation.contextValue, 'activeRepository');
-  assert.equal(activeRepositoryPresentation.icon.id, 'repo');
-  assert.equal(activeRepositoryPresentation.icon.colorId, 'gitDecoration.addedResourceForeground');
+  assertFixedColorIcon(activeRepositoryPresentation, 'repo-active');
   assert.equal(activeRepositoryPresentation.collapsibleState, 'expanded');
   assert.match(activeRepositoryPresentation.tooltip, /Active repository/);
   assert.match(activeRepositoryPresentation.tooltip, /apps\/repo-b/);
@@ -752,11 +776,7 @@ test('buildTreeItemPresentation maps sections, folders, and branch types consist
   assert.equal(currentBranchPresentation.label, '▶ main');
   assert.equal(currentBranchPresentation.contextValue, 'publishableCurrentBranch');
   assert.equal(currentBranchPresentation.command, undefined);
-  assert.equal(currentBranchPresentation.icon.id, undefined);
-  assert.equal(currentBranchPresentation.icon.colorId, undefined);
-  assert.equal(currentBranchPresentation.icon.resourcePath, undefined);
-  assert.equal(currentBranchPresentation.icon.lightResourcePath, 'branch-current-light.svg');
-  assert.equal(currentBranchPresentation.icon.darkResourcePath, 'branch-current-dark.svg');
+  assertFixedColorIcon(currentBranchPresentation, 'branch-current');
 
   assert.equal(remoteBranchPresentation.nodeType, 'remoteBranch');
   assert.equal(remoteBranchPresentation.icon.id, 'cloud');
@@ -764,8 +784,7 @@ test('buildTreeItemPresentation maps sections, folders, and branch types consist
 
   assert.equal(staleRemoteBranchPresentation.nodeType, 'staleRemoteBranch');
   assert.equal(staleRemoteBranchPresentation.contextValue, 'staleRemoteBranch');
-  assert.equal(staleRemoteBranchPresentation.icon.id, 'cloud');
-  assert.equal(staleRemoteBranchPresentation.icon.colorId, 'list.warningForeground');
+  assertFixedColorIcon(staleRemoteBranchPresentation, 'cloud-warning');
   assert.equal(staleRemoteBranchPresentation.description, 'stale remote • yesterday');
   assert.equal(staleRemoteBranchPresentation.command, undefined);
 
@@ -775,8 +794,7 @@ test('buildTreeItemPresentation maps sections, folders, and branch types consist
 
   assert.equal(currentTagPresentation.nodeType, 'tag');
   assert.equal(currentTagPresentation.label, '▶ release/v1.0.0');
-  assert.equal(currentTagPresentation.icon.id, 'tag');
-  assert.equal(currentTagPresentation.icon.colorId, 'gitDecoration.addedResourceForeground');
+  assertFixedColorIcon(currentTagPresentation, 'tag-current');
   assert.equal(currentTagPresentation.command, undefined);
 
   assert.equal(stashPresentation.nodeType, 'stash');
@@ -786,15 +804,13 @@ test('buildTreeItemPresentation maps sections, folders, and branch types consist
 
   assert.equal(hookPresentation.nodeType, 'hook');
   assert.equal(hookPresentation.contextValue, 'sharedHook');
-  assert.equal(hookPresentation.icon.id, 'tools');
-  assert.equal(hookPresentation.icon.colorId, 'gitDecoration.addedResourceForeground');
+  assertFixedColorIcon(hookPresentation, 'tools-active');
   assert.equal(hookPresentation.description, 'active • shared');
   assert.equal(hookPresentation.command.command, 'gitBranchesPanel.activateHookItem');
 
   assert.equal(disabledHookPresentation.nodeType, 'hook');
   assert.equal(disabledHookPresentation.contextValue, 'disabledLocalHook');
-  assert.equal(disabledHookPresentation.icon.id, 'tools');
-  assert.equal(disabledHookPresentation.icon.colorId, 'disabledForeground');
+  assertFixedColorIcon(disabledHookPresentation, 'tools-disabled');
   assert.equal(disabledHookPresentation.description, 'disabled • local');
 
   assert.equal(worktreePresentation.nodeType, 'worktree');
@@ -806,19 +822,16 @@ test('buildTreeItemPresentation maps sections, folders, and branch types consist
   assert.equal(currentWorktreePresentation.nodeType, 'worktree');
   assert.equal(currentWorktreePresentation.label, '▶ git-branches-panel-main-worktree');
   assert.equal(currentWorktreePresentation.contextValue, 'currentWorktree');
-  assert.equal(currentWorktreePresentation.icon.id, 'folder');
-  assert.equal(currentWorktreePresentation.icon.colorId, 'gitDecoration.addedResourceForeground');
+  assertFixedColorIcon(currentWorktreePresentation, 'folder-current');
 
   assert.equal(lockedWorktreePresentation.nodeType, 'worktree');
   assert.equal(lockedWorktreePresentation.contextValue, 'worktree:locked');
-  assert.equal(lockedWorktreePresentation.icon.id, 'lock');
-  assert.equal(lockedWorktreePresentation.icon.colorId, 'list.warningForeground');
+  assertFixedColorIcon(lockedWorktreePresentation, 'lock-warning');
   assert.equal(lockedWorktreePresentation.description, 'feature/locked • locked');
 
   assert.equal(detachedPrunableWorktreePresentation.nodeType, 'worktree');
   assert.equal(detachedPrunableWorktreePresentation.contextValue, 'worktree:detached:prunable');
-  assert.equal(detachedPrunableWorktreePresentation.icon.id, 'folder');
-  assert.equal(detachedPrunableWorktreePresentation.icon.colorId, 'list.warningForeground');
+  assertFixedColorIcon(detachedPrunableWorktreePresentation, 'folder-warning');
   assert.equal(detachedPrunableWorktreePresentation.description, 'detached at abc1234 • prunable');
 
   assert.equal(remoteConfigPresentation.nodeType, 'remoteConfig');
@@ -843,7 +856,6 @@ test('buildTreeItemPresentation sets green icon for folder containing current or
 
   assert.equal(emptyFolder.nodeType, 'folder');
   assert.equal(emptyFolder.icon.id, 'folder');
-  assert.equal(emptyFolder.icon.colorId, undefined);
 
   const folderWithCurrentBranch = buildTreeItemPresentation({
     kind: 'folder',
@@ -866,8 +878,7 @@ test('buildTreeItemPresentation sets green icon for folder containing current or
   });
 
   assert.equal(folderWithCurrentBranch.nodeType, 'folder');
-  assert.equal(folderWithCurrentBranch.icon.id, 'folder');
-  assert.equal(folderWithCurrentBranch.icon.colorId, 'gitDecoration.addedResourceForeground');
+  assertFixedColorIcon(folderWithCurrentBranch, 'folder-current');
 
   const folderWithoutCurrent = buildTreeItemPresentation({
     kind: 'folder',
@@ -891,7 +902,6 @@ test('buildTreeItemPresentation sets green icon for folder containing current or
 
   assert.equal(folderWithoutCurrent.nodeType, 'folder');
   assert.equal(folderWithoutCurrent.icon.id, 'folder');
-  assert.equal(folderWithoutCurrent.icon.colorId, undefined);
 
   const nestedFolderWithCurrent = buildTreeItemPresentation({
     kind: 'folder',
@@ -921,8 +931,7 @@ test('buildTreeItemPresentation sets green icon for folder containing current or
   });
 
   assert.equal(nestedFolderWithCurrent.nodeType, 'folder');
-  assert.equal(nestedFolderWithCurrent.icon.id, 'folder');
-  assert.equal(nestedFolderWithCurrent.icon.colorId, 'gitDecoration.addedResourceForeground');
+  assertFixedColorIcon(nestedFolderWithCurrent, 'folder-current');
 
   const remoteFolderWithUpstream = buildTreeItemPresentation({
     kind: 'folder',
@@ -951,8 +960,7 @@ test('buildTreeItemPresentation sets green icon for folder containing current or
   });
 
   assert.equal(remoteFolderWithUpstream.nodeType, 'folder');
-  assert.equal(remoteFolderWithUpstream.icon.id, 'folder');
-  assert.equal(remoteFolderWithUpstream.icon.colorId, 'gitDecoration.addedResourceForeground');
+  assertFixedColorIcon(remoteFolderWithUpstream, 'folder-current');
 
   const remoteFolderWithoutUpstream = buildTreeItemPresentation({
     kind: 'folder',
@@ -982,7 +990,6 @@ test('buildTreeItemPresentation sets green icon for folder containing current or
 
   assert.equal(remoteFolderWithoutUpstream.nodeType, 'folder');
   assert.equal(remoteFolderWithoutUpstream.icon.id, 'folder');
-  assert.equal(remoteFolderWithoutUpstream.icon.colorId, undefined);
 });
 
 test('buildTreeItemPresentation adjusts Hooks section context for bulk enable and disable actions', () => {
@@ -1102,15 +1109,13 @@ test('buildTreeItemPresentation sets correct context value and icon for missing 
 
   assert.equal(missingUpstreamBranchPresentation.nodeType, 'missingUpstreamBranch');
   assert.equal(missingUpstreamBranchPresentation.contextValue, 'missingUpstreamBranch');
-  assert.equal(missingUpstreamBranchPresentation.icon.id, 'git-branch');
-  assert.equal(missingUpstreamBranchPresentation.icon.colorId, 'list.warningForeground');
+  assertFixedColorIcon(missingUpstreamBranchPresentation, 'branch-warning');
   assert.equal(missingUpstreamBranchPresentation.command.command, 'gitBranchesPanel.activateBranchItem');
 
   assert.equal(currentMissingUpstreamPresentation.nodeType, 'missingUpstreamBranch');
   assert.equal(currentMissingUpstreamPresentation.label, '▶ main');
   assert.equal(currentMissingUpstreamPresentation.contextValue, 'publishableCurrentBranch');
-  assert.equal(currentMissingUpstreamPresentation.icon.id, 'git-branch');
-  assert.equal(currentMissingUpstreamPresentation.icon.colorId, 'list.warningForeground');
+  assertFixedColorIcon(currentMissingUpstreamPresentation, 'branch-warning');
   assert.equal(currentMissingUpstreamPresentation.command, undefined);
 });
 

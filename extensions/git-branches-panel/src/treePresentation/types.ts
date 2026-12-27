@@ -21,7 +21,6 @@ export type TreeContainerNode = Extract<BranchTreeNode, { kind: 'repository' | '
 
 export interface TreeItemIconDescriptor {
   id?: string;
-  colorId?: string;
   resourcePath?: string;
   lightResourcePath?: string;
   darkResourcePath?: string;

@@ -34,12 +34,7 @@ export function buildTreeItemPresentation(
       id: containerKey,
       contextValue: getRepositoryContextValue(node),
       collapsibleState: node.expanded || node.isActive ? 'expanded' : 'collapsed',
-      icon: node.isActive
-        ? {
-            id: 'repo',
-            colorId: 'gitDecoration.addedResourceForeground',
-          }
-        : { id: 'repo' },
+      icon: node.isActive ? fixedColorIcon('repo-active') : { id: 'repo' },
       description: node.description,
       tooltip: buildRepositoryTooltipContent(node),
       containerKey,
@@ -452,10 +447,7 @@ function getFolderIcon(
   currentBranchInfo?: BranchInfo
 ): TreeItemIconDescriptor {
   if (folderContainsActiveBranch(folder, currentBranchInfo)) {
-    return {
-      id: 'folder',
-      colorId: 'gitDecoration.addedResourceForeground',
-    };
+    return fixedColorIcon('folder-current');
   }
 
   return { id: 'folder' };
@@ -683,6 +675,18 @@ function isCurrentBranch(
   }
 }
 
+// Fixed-colour SVG (light/dark variants) instead of a coloured ThemeIcon:
+// VS Code recolours codicons to the selection foreground when the row is
+// selected, washing the semantic colour out. File icons are rendered as
+// images and keep their fill. `baseName` is the icon name without the
+// `-light`/`-dark` suffix, e.g. `cloud-current`.
+function fixedColorIcon(baseName: string): TreeItemIconDescriptor {
+  return {
+    lightResourcePath: `${baseName}-light.svg`,
+    darkResourcePath: `${baseName}-dark.svg`,
+  };
+}
+
 function getItemIcon(
   nodeType: NodeType,
   branch?: BranchInfo,
@@ -702,85 +706,46 @@ function getItemIcon(
 
   switch (nodeType) {
     case 'currentBranch':
-      // A fixed-color SVG (light/dark variants) instead of a ThemeIcon:
-      // VS Code recolours codicons to the selection foreground when the
-      // row is selected, which would wash the green checkout colour out.
-      // File icons are rendered as images and keep their fill.
-      return {
-        lightResourcePath: 'branch-current-light.svg',
-        darkResourcePath: 'branch-current-dark.svg',
-      };
+      return fixedColorIcon('branch-current');
     case 'missingUpstreamBranch':
-      return {
-        id: 'git-branch',
-        colorId: 'list.warningForeground',
-      };
+      return fixedColorIcon('branch-warning');
     case 'remoteBranch':
       if (
         currentBranchInfo?.scope === 'local' &&
         currentBranchInfo.upstreamName === branch?.name &&
         !currentBranchInfo.upstreamMissing
       ) {
-        return {
-          id: 'cloud',
-          colorId: 'gitDecoration.addedResourceForeground',
-        };
+        return fixedColorIcon('cloud-current');
       }
 
       return { id: 'cloud' };
     case 'staleRemoteBranch':
-      return {
-        id: 'cloud',
-        colorId: 'list.warningForeground',
-      };
+      return fixedColorIcon('cloud-warning');
     case 'tag':
-      return branch?.isCurrent
-        ? {
-            id: 'tag',
-            colorId: 'gitDecoration.addedResourceForeground',
-          }
-        : { id: 'tag' };
+      return branch?.isCurrent ? fixedColorIcon('tag-current') : { id: 'tag' };
     case 'stash':
       return { id: 'archive' };
     case 'hook':
       if (branch?.hookActive) {
-        return {
-          id: 'tools',
-          colorId: 'gitDecoration.addedResourceForeground',
-        };
+        return fixedColorIcon('tools-active');
       }
 
       if (branch?.hookEnabled) {
-        return {
-          id: 'tools',
-          colorId: 'list.warningForeground',
-        };
+        return fixedColorIcon('tools-warning');
       }
 
-      return {
-        id: 'tools',
-        colorId: 'disabledForeground',
-      };
+      return fixedColorIcon('tools-disabled');
     case 'worktree':
       if (branch?.isCurrent) {
-        return {
-          id: 'folder',
-          colorId: 'gitDecoration.addedResourceForeground',
-        };
+        return fixedColorIcon('folder-current');
       }
 
       if (branch?.worktreePrunableReason) {
-        return {
-          id: 'folder',
-          colorId: 'list.warningForeground',
-        };
+        return fixedColorIcon('folder-warning');
       }
 
       if (branch?.worktreeLockedReason) {
-        return {
-          id: 'lock',
-          colorId: 'list.warningForeground',
-        };
+        return fixedColorIcon('lock-warning');
       }
 
       return { id: 'folder' };

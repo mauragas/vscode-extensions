@@ -80,9 +80,7 @@ function toIconPath(
     return undefined;
   }
 
-  return icon.colorId
-    ? new vscode.ThemeIcon(icon.id, new vscode.ThemeColor(icon.colorId))
-    : new vscode.ThemeIcon(icon.id);
+  return new vscode.ThemeIcon(icon.id);
 }
 
 function resourceUri(resourcePath: string): vscode.Uri {
